@@ -25,6 +25,14 @@ interface CandleIngestionRunRepository
     ): void;
 
     /**
+     * Record the number of provider candles rejected during validation.
+     */
+    public function recordRejected(
+        CandleIngestionRun $run,
+        int $rejectedCount,
+    ): void;
+
+    /**
      * Record the result of processing one candle.
      */
     public function recordProcessed(

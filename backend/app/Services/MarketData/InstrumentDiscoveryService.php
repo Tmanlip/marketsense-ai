@@ -4,8 +4,10 @@ namespace App\Services\MarketData;
 
 use App\Services\MarketData\Contracts\InstrumentRepository;
 use App\Services\MarketData\Contracts\MarketCatalogueProvider;
+use App\Services\MarketData\Contracts\EtfCatalogueProvider;
 use App\Services\MarketData\Contracts\MarketDataProvider;
 use App\Services\MarketData\Exceptions\InvalidProviderResponseException;
+use App\Services\MarketData\DTOs\ProviderInstrument;
 
 class InstrumentDiscoveryService
 {
@@ -33,19 +35,35 @@ class InstrumentDiscoveryService
         );
     }
 
+    public function discoverEtfs(
+        EtfCatalogueProvider $provider,
+        string $market,
+        int $pageSize = 500,
+    ): array {
+        return $this->persistDiscoveredInstruments(
+            $provider->code(),
+            $provider->listEtfInstruments($market, $pageSize),
+        );
+    }
+
+
     private function persistDiscoveredInstruments(
         string $providerCode,
         array $instruments,
     ): array {
-        $instrumentIds = [];
+        $uniqueInstruments = [];
         $discoveredSymbols = [];
 
         foreach ($instruments as $instrument) {
-            if (!is_object($instrument)
-                || !method_exists($instrument, 'toArray')
-            ) {
+            if (!$instrument instanceof ProviderInstrument) {
                 throw new InvalidProviderResponseException(
                     'Instrument discovery returned an invalid instrument.'
+                );
+            }
+
+            if ($instrument->providerCode !== $providerCode) {
+                throw new InvalidProviderResponseException(
+                    'Discovered instrument provider does not match the requested provider.'
                 );
             }
 
@@ -56,8 +74,12 @@ class InstrumentDiscoveryService
             }
 
             $discoveredSymbols[$providerSymbol] = true;
-            $instrumentIds[] = $this->repository->persist($instrument);
+            $uniqueInstruments[] = $instrument;
         }
+
+        $instrumentIds = $this->repository->persistMany(
+            $uniqueInstruments
+        );
 
         return [
             'provider_code' => $providerCode,
@@ -65,4 +87,5 @@ class InstrumentDiscoveryService
             'instrument_ids' => $instrumentIds,
         ];
     }
+
 }

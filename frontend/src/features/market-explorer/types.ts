@@ -102,3 +102,42 @@ export interface IngestionRun {
   skipped_count: number
   error_code: string | null
 }
+
+
+export type DiscoveryProvider = 'luno' | 'moomoo'
+
+export type DiscoveryStatus =
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+
+export interface DiscoveryRequest {
+  provider: DiscoveryProvider
+  category?: 'etf'
+  keyword?: string
+  pairs?: string[]
+  page_size?: number
+  market?: 'HK' | 'US' | 'MY' | 'JP' | 'AU' | 'SG' | 'CA' | 'CN'
+  market_page_size?: number
+}
+
+export interface DiscoveryQueuedResponse {
+  run_id: number
+  status: 'queued'
+  status_url: string
+}
+
+export interface DiscoveryRun {
+  run_id: number
+  provider: DiscoveryProvider
+  category: 'etf' | null
+  market: string | null
+  status: DiscoveryStatus
+  total_count: number
+  persisted_count: number
+  error_code: string | null
+  started_at: string | null
+  completed_at: string | null
+  created_at: string
+}

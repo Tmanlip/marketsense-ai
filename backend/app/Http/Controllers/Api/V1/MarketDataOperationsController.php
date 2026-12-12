@@ -6,37 +6,54 @@ use App\Http\Controllers\Controller;
 use App\Models\CandleIngestionRun;
 use App\Models\MarketCandle;
 use App\Models\MarketInstrument;
+use App\Services\MarketData\ProviderTimeframeCapabilities;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 class MarketDataOperationsController extends Controller
 {
-    private const TIMEFRAMES = [
-        '1m', '3m', '5m', '10m', '15m', '30m',
-        '1h', '2h', '3h', '4h', '8h',
-        '1d', '3d', '1w', '1mo',
-    ];
+    /**
+     * Validate whether a timeframe is supported by the instrument's provider.
+     */
+    private function validateInstrumentTimeframe(
+        MarketInstrument $instrument,
+        string $timeframe,
+        ProviderTimeframeCapabilities $capabilities,
+    ): void {
+        if (!$capabilities->supports($instrument, $timeframe)) {
+            throw ValidationException::withMessages([
+                'timeframe' => [
+                    "The {$timeframe} timeframe is not supported by the {$instrument->provider->code} provider.",
+                ],
+            ]);
+        }
+    }
 
     /**
      * Show candle and ingestion freshness for an instrument.
      */
     public function freshness(
+        ProviderTimeframeCapabilities $capabilities,
         Request $request,
         int $instrument,
     ): JsonResponse {
         $validated = $request->validate([
-            'timeframe' => [
-                'required',
-                'string',
-                'in:' . implode(',', self::TIMEFRAMES),
-            ],
+            'timeframe' => ['required', 'string', 'max:10'],
         ]);
 
         $marketInstrument = MarketInstrument::query()
+            ->with('provider')
             ->findOrFail($instrument);
 
         $timeframe = $validated['timeframe'];
+
+        $this->validateInstrumentTimeframe(
+            $marketInstrument,
+            $timeframe,
+            $capabilities,
+        );
 
         $candleQuery = MarketCandle::query()
             ->where('instrument_id', $marketInstrument->id)
@@ -46,10 +63,10 @@ class MarketDataOperationsController extends Controller
             ->orderByDesc('timestamp')
             ->first(['timestamp', 'is_complete']);
 
-            $latestCompleteCandle = (clone $candleQuery)
-                ->where('is_complete', true)
-                ->orderByDesc('timestamp')
-                ->first(['timestamp']);
+        $latestCompleteCandle = (clone $candleQuery)
+            ->where('is_complete', true)
+            ->orderByDesc('timestamp')
+            ->first(['timestamp']);
 
         $runQuery = CandleIngestionRun::query()
             ->where('instrument_id', $marketInstrument->id)
@@ -94,15 +111,12 @@ class MarketDataOperationsController extends Controller
      * Show paginated ingestion history for an instrument.
      */
     public function ingestionRuns(
+        ProviderTimeframeCapabilities $capabilities,
         Request $request,
         int $instrument,
     ): JsonResponse {
         $validated = $request->validate([
-            'timeframe' => [
-                'nullable',
-                'string',
-                'in:' . implode(',', self::TIMEFRAMES),
-            ],
+            'timeframe' => ['nullable', 'string', 'max:10'],
             'per_page' => [
                 'nullable',
                 'integer',
@@ -117,13 +131,25 @@ class MarketDataOperationsController extends Controller
         ]);
 
         $marketInstrument = MarketInstrument::query()
+            ->with('provider')
             ->findOrFail($instrument);
+
+        // Timeframe is optional when retrieving all ingestion runs.
+        $timeframe = $validated['timeframe'] ?? null;
+
+        if ($timeframe !== null) {
+            $this->validateInstrumentTimeframe(
+                $marketInstrument,
+                $timeframe,
+                $capabilities,
+            );
+        }
 
         $query = CandleIngestionRun::query()
             ->where('instrument_id', $marketInstrument->id);
 
-        if (!empty($validated['timeframe'])) {
-            $query->where('timeframe', $validated['timeframe']);
+        if ($timeframe !== null) {
+            $query->where('timeframe', $timeframe);
         }
 
         $runs = $query
@@ -151,28 +177,18 @@ class MarketDataOperationsController extends Controller
         return response()->json($runs);
     }
 
-
     /**
      * Retrieve persisted candle history for an instrument.
      */
     public function candles(
+        ProviderTimeframeCapabilities $capabilities,
         Request $request,
         int $instrument,
     ): JsonResponse {
         $validated = $request->validate([
-            'timeframe' => [
-                'required',
-                'string',
-                'in:' . implode(',', self::TIMEFRAMES),
-            ],
-            'from' => [
-                'nullable',
-                'date',
-            ],
-            'to' => [
-                'nullable',
-                'date',
-            ],
+            'timeframe' => ['required', 'string', 'max:10'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date'],
             'per_page' => [
                 'nullable',
                 'integer',
@@ -186,7 +202,7 @@ class MarketDataOperationsController extends Controller
             ],
         ]);
 
-        // Validate the requested date range.
+        // Normalize requested date range to UTC.
         $from = isset($validated['from'])
             ? Carbon::parse($validated['from'])->utc()
             : null;
@@ -196,17 +212,28 @@ class MarketDataOperationsController extends Controller
             : null;
 
         if ($from !== null && $to !== null && $to->lt($from)) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'to' => 'The ending timestamp must be after or equal to the starting timestamp.',
+            throw ValidationException::withMessages([
+                'to' => [
+                    'The ending timestamp must be after or equal to the starting timestamp.',
+                ],
             ]);
         }
 
         $marketInstrument = MarketInstrument::query()
+            ->with('provider')
             ->findOrFail($instrument);
+
+        $timeframe = $validated['timeframe'];
+
+        $this->validateInstrumentTimeframe(
+            $marketInstrument,
+            $timeframe,
+            $capabilities,
+        );
 
         $query = MarketCandle::query()
             ->where('instrument_id', $marketInstrument->id)
-            ->where('timeframe', $validated['timeframe']);
+            ->where('timeframe', $timeframe);
 
         if ($from !== null) {
             $query->where('timestamp', '>=', $from);
@@ -234,5 +261,4 @@ class MarketDataOperationsController extends Controller
 
         return response()->json($candles);
     }
-
 }

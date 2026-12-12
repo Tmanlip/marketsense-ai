@@ -55,6 +55,9 @@ Route::prefix('v1')->group(function () {
         [ProviderController::class, 'discover']
     )->middleware('auth:sanctum');
 
+    Route::get('/providers/discover/{run}', [ProviderController::class, 'showDiscoveryRun'])
+    ->middleware('auth:sanctum');
+    
     Route::post(
         '/providers/candles/sync',
         [ProviderController::class, 'sync']

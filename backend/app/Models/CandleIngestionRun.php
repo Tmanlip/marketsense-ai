@@ -23,6 +23,7 @@ class CandleIngestionRun extends Model
         'inserted_count',
         'updated_count',
         'skipped_count',
+        'rejected_count',
         'error_code',
     ];
 
@@ -38,6 +39,7 @@ class CandleIngestionRun extends Model
             'inserted_count' => 'integer',
             'updated_count' => 'integer',
             'skipped_count' => 'integer',
+            'rejected_count' => 'integer',
         ];
     }
 

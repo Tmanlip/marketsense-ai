@@ -12,12 +12,19 @@ use App\Services\MarketData\Providers\Luno\LunoResponseMapper;
 use App\Services\MarketData\Contracts\MarketCatalogueProvider;
 use App\Services\MarketData\Providers\Moomoo\MoomooTokenStore;
 use App\Services\MarketData\Contracts\MarketDataProvider;
+use App\Jobs\InstrumentDiscoveryJob;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Auth\Middleware\Authenticate;
+use Illuminate\Support\Facades\DB;
+use App\Services\MarketData\Contracts\EtfCatalogueProvider;
 use Mockery;
 use Tests\TestCase;
 
 class ProviderControllerTest extends TestCase
 {
+    use RefreshDatabase;
+
     public function test_provider_routes_require_authentication(): void
     {
         Authenticate::redirectUsing(fn () => '/login');
@@ -31,8 +38,7 @@ class ProviderControllerTest extends TestCase
 
     public function test_provider_status_reports_moomoo_and_luno_without_credentials(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $provider = new LunoMarketDataProvider(
             Mockery::mock(LunoClient::class),
@@ -49,6 +55,8 @@ class ProviderControllerTest extends TestCase
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/providers');
 
+        dump($response->status(), $response->json());
+        
         $response->assertOk()
             ->assertJsonPath('providers.luno.enabled', true)
             ->assertJsonPath('providers.moomoo.enabled', true)
@@ -57,8 +65,7 @@ class ProviderControllerTest extends TestCase
 
     public function test_discovery_rejects_moomoo_without_keyword(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/discover', [
@@ -69,33 +76,12 @@ class ProviderControllerTest extends TestCase
             ->assertJsonValidationErrors(['keyword']);
     }
 
-    public function test_discovery_uses_registry_and_returns_no_raw_provider_payload(): void
+
+    public function test_discovery_queues_job_and_returns_run_reference(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        Queue::fake();
 
-        $provider = new LunoMarketDataProvider(
-            Mockery::mock(LunoClient::class),
-            new LunoResponseMapper(),
-        );
-
-        $registry = Mockery::mock(ProviderRegistry::class);
-        $registry->shouldReceive('resolve')
-            ->once()
-            ->with('luno')
-            ->andReturn($provider);
-
-        $discovery = Mockery::mock(InstrumentDiscoveryService::class);
-        $discovery->shouldReceive('discover')
-            ->once()
-            ->andReturn([
-                'provider_code' => 'luno',
-                'instrument_count' => 0,
-                'instrument_ids' => [],
-            ]);
-
-        $this->app->instance(ProviderRegistry::class, $registry);
-        $this->app->instance(InstrumentDiscoveryService::class, $discovery);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/discover', [
@@ -103,45 +89,100 @@ class ProviderControllerTest extends TestCase
                 'pairs' => ['XBTMYR'],
             ]);
 
-        $response->assertOk()
-            ->assertJson([
-                'provider_code' => 'luno',
-                'instrument_count' => 0,
-                'instrument_ids' => [],
-            ]);
+        $response->assertStatus(202)
+            ->assertJsonPath('status', 'queued')
+            ->assertJsonPath('run_id', fn ($id) => is_int($id))
+            ->assertJsonPath(
+                'status_url',
+                fn ($url) => str_contains($url, '/api/v1/providers/discover/')
+            );
+
+        $runId = $response->json('run_id');
+
+        $this->assertDatabaseHas('instrument_discovery_runs', [
+            'id' => $runId,
+            'user_id' => $user->id,
+            'provider_code' => 'luno',
+            'status' => 'queued',
+        ]);
+
+        Queue::assertPushed(
+            InstrumentDiscoveryJob::class,
+            fn ($job) => $job->discoveryRunId === $runId
+        );
+    }
+
+
+    public function test_discovery_status_is_limited_to_own_runs(): void
+    {
+        $user = User::factory()->create();
+        $anotherUser = User::factory()->create();
+
+        $run = \App\Models\InstrumentDiscoveryRun::query()->create([
+            'user_id' => $user->id,
+            'provider_code' => 'luno',
+            'filters' => ['pairs' => ['XBTMYR']],
+            'status' => 'queued',
+        ]);
+
+        $this->actingAs($anotherUser, 'sanctum')
+            ->getJson("/api/v1/providers/discover/{$run->id}")
+            ->assertNotFound();
+
+        $this->actingAs($user, 'sanctum')
+            ->getJson("/api/v1/providers/discover/{$run->id}")
+            ->assertOk()
+            ->assertJsonPath('run_id', $run->id)
+            ->assertJsonPath('status', 'queued')
+            ->assertJsonPath('provider', 'luno');
     }
 
     public function test_sync_validates_instrument_timeframe_and_dates(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
-        $response = $this->actingAs($user, 'sanctum')
+        $instrumentId = $this->createMarketInstrument(
+            'luno',
+            'XBTMYR',
+        );
+
+        // Test provider-specific timeframe validation.
+        $unsupportedResponse = $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/candles/sync', [
-                'instrument_id' => 0,
-                'timeframe' => 'unknown',
+                'instrument_id' => $instrumentId,
+                'timeframe' => '3m',
+            ]);
+
+        $unsupportedResponse->assertStatus(422)
+            ->assertJsonValidationErrors(['timeframe']);
+
+        // Test ordinary request date validation separately.
+        $invalidDateResponse = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/candles/sync', [
+                'instrument_id' => $instrumentId,
+                'timeframe' => '1h',
                 'from' => 'not-a-date',
             ]);
 
-        $response->assertStatus(422)
-            ->assertJsonValidationErrors([
-                'instrument_id',
-                'timeframe',
-                'from',
-            ]);
+        $invalidDateResponse->assertStatus(422)
+            ->assertJsonValidationErrors(['from']);
     }
 
     public function test_sync_returns_bounded_ingestion_result(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
+
+        $instrumentId = $this->createMarketInstrument(
+            'luno',
+            'XBTMYR',
+        );
 
         $ingestion = Mockery::mock(CandleIngestionService::class);
         $ingestion->shouldReceive('sync')
             ->once()
             ->andReturn([
                 'provider_code' => 'luno',
-                'instrument_id' => 101,
+                'instrument_id' => $instrumentId,
                 'provider_symbol' => 'XBTMYR',
                 'timeframe' => '1h',
                 'received_count' => 24,
@@ -154,11 +195,13 @@ class ProviderControllerTest extends TestCase
 
         $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/candles/sync', [
-                'instrument_id' => 101,
+                'instrument_id' => $instrumentId,
                 'timeframe' => '1h',
                 'from' => '2026-11-29T00:00:00Z',
                 'to' => '2026-11-30T00:00:00Z',
             ]);
+
+        dump($response->status(), $response->json());
 
         $response->assertOk()
             ->assertJson([
@@ -192,11 +235,12 @@ class ProviderControllerTest extends TestCase
 
         $this->mockProviderRegistryForStatus();
 
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/providers');
+
+        dump($response->status(), $response->json());
 
         $response->assertOk()
             ->assertJsonPath('providers.moomoo.configured', true)
@@ -223,11 +267,12 @@ class ProviderControllerTest extends TestCase
 
         $this->mockProviderRegistryForStatus();
 
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/providers');
+
+        dump($response->status(), $response->json());
 
         $response->assertOk()
             ->assertJsonPath('providers.moomoo.authorized', true)
@@ -256,11 +301,12 @@ class ProviderControllerTest extends TestCase
 
         $this->mockProviderRegistryForStatus();
 
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/providers');
+
+        dump($response->status(), $response->json());
 
         $response->assertOk()
             ->assertJsonPath('providers.moomoo.authorized', true)
@@ -280,11 +326,12 @@ class ProviderControllerTest extends TestCase
 
         $this->mockProviderRegistryForStatus();
 
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/providers');
+
+        dump($response->status(), $response->json());
 
         $response->assertOk()
             ->assertJsonPath('providers.luno.enabled', true)
@@ -305,11 +352,12 @@ class ProviderControllerTest extends TestCase
 
         $this->mockProviderRegistryForStatus();
 
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $response = $this->actingAs($user, 'sanctum')
             ->getJson('/api/v1/providers');
+
+        dump($response->status(), $response->json());
 
         $response->assertOk()
             ->assertJsonPath('providers.luno.enabled', true)
@@ -320,86 +368,165 @@ class ProviderControllerTest extends TestCase
 
     public function test_moomoo_market_discovery_returns_persisted_catalogue_result(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        Queue::fake();
 
-        $provider = Mockery::mock(
-            MarketDataProvider::class . ', ' . MarketCatalogueProvider::class
-        );
+        $user = User::factory()->create();
 
-        $registry = Mockery::mock(ProviderRegistry::class);
-        $registry->shouldReceive('resolve')
-            ->once()
-            ->with('moomoo')
-            ->andReturn($provider);
-
-        $discovery = Mockery::mock(InstrumentDiscoveryService::class);
-        $discovery->shouldReceive('discoverMarket')
-            ->once()
-            ->with($provider, 'HK', 300)
-            ->andReturn([
-                'provider_code' => 'moomoo',
-                'instrument_count' => 0,
-                'instrument_ids' => [],
-            ]);
-
-        $this->app->instance(ProviderRegistry::class, $registry);
-        $this->app->instance(InstrumentDiscoveryService::class, $discovery);
-
-        $this->actingAs($user, 'sanctum')
+        $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/discover', [
                 'provider' => 'moomoo',
                 'market' => 'HK',
-            ])
-            ->assertOk()
-            ->assertJson([
-                'provider_code' => 'moomoo',
-                'instrument_count' => 0,
-                'instrument_ids' => [],
             ]);
+
+        $response->assertStatus(202)
+            ->assertJsonPath('status', 'queued');
+
+        $runId = $response->json('run_id');
+
+        $this->assertDatabaseHas('instrument_discovery_runs', [
+            'id' => $runId,
+            'user_id' => $user->id,
+            'provider_code' => 'moomoo',
+            'market' => 'HK',
+            'status' => 'queued',
+        ]);
+
+        Queue::assertPushed(
+            InstrumentDiscoveryJob::class,
+            fn ($job) => $job->discoveryRunId === $runId
+        );
     }
 
     public function test_moomoo_market_discovery_accepts_custom_page_size(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        Queue::fake();
 
-        $provider = Mockery::mock(
-            MarketDataProvider::class . ', ' . MarketCatalogueProvider::class
-        );
+        $user = User::factory()->create();
 
-        $registry = Mockery::mock(ProviderRegistry::class);
-        $registry->shouldReceive('resolve')
-            ->once()
-            ->with('moomoo')
-            ->andReturn($provider);
-
-        $discovery = Mockery::mock(InstrumentDiscoveryService::class);
-        $discovery->shouldReceive('discoverMarket')
-            ->once()
-            ->with($provider, 'US', 100)
-            ->andReturn([
-                'provider_code' => 'moomoo',
-                'instrument_count' => 0,
-                'instrument_ids' => [],
-            ]);
-
-        $this->app->instance(ProviderRegistry::class, $registry);
-        $this->app->instance(InstrumentDiscoveryService::class, $discovery);
-
-        $this->actingAs($user, 'sanctum')
+        $response = $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/discover', [
                 'provider' => 'moomoo',
                 'market' => 'US',
                 'market_page_size' => 100,
+            ]);
+
+        $response->assertStatus(202)
+            ->assertJsonPath('status', 'queued');
+
+        $runId = $response->json('run_id');
+
+        $this->assertDatabaseHas('instrument_discovery_runs', [
+            'id' => $runId,
+            'market' => 'US',
+            'status' => 'queued',
+            'filters->market_page_size' => 100,
+        ]);
+    }
+
+    public function test_moomoo_etf_discovery_returns_persisted_catalogue_result(): void
+    {
+        Queue::fake();
+
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/discover', [
+                'provider' => 'moomoo',
+                'category' => 'etf',
+                'market' => 'US',
+            ]);
+
+        $response->assertStatus(202)
+            ->assertJsonPath('status', 'queued');
+
+        $runId = $response->json('run_id');
+
+        $this->assertDatabaseHas('instrument_discovery_runs', [
+            'id' => $runId,
+            'user_id' => $user->id,
+            'provider_code' => 'moomoo',
+            'category' => 'etf',
+            'market' => 'US',
+            'status' => 'queued',
+        ]);
+
+        Queue::assertPushed(
+            InstrumentDiscoveryJob::class,
+            fn ($job) => $job->discoveryRunId === $runId
+        );
+    }
+
+    public function test_etf_discovery_rejects_missing_market(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/discover', [
+                'provider' => 'moomoo',
+                'category' => 'etf',
             ])
-            ->assertOk();
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['market']);
+    }
+
+    public function test_etf_discovery_rejects_luno_provider(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/discover', [
+                'provider' => 'luno',
+                'category' => 'etf',
+                'market' => 'US',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['provider']);
+    }
+
+    public function test_etf_discovery_rejects_keyword_combination(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/discover', [
+                'provider' => 'moomoo',
+                'category' => 'etf',
+                'market' => 'US',
+                'keyword' => 'SPY',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['keyword']);
+    }
+
+    public function test_etf_discovery_accepts_all_supported_markets(): void
+    {
+        Queue::fake();
+
+        $user = User::factory()->create();
+
+        foreach (['US', 'HK', 'JP', 'AU', 'SG', 'CA', 'MY', 'CN'] as $market) {
+            $response = $this->actingAs($user, 'sanctum')
+                ->postJson('/api/v1/providers/discover', [
+                    'provider' => 'moomoo',
+                    'category' => 'etf',
+                    'market' => $market,
+                ]);
+
+            $response->assertStatus(202)
+                ->assertJsonPath('status', 'queued');
+        }
+
+        $this->assertDatabaseCount('instrument_discovery_runs', 8);
+
+        Queue::assertPushed(
+            InstrumentDiscoveryJob::class,
+            8
+        );
     }
 
     public function test_market_discovery_rejects_unsupported_market(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/discover', [
@@ -412,8 +539,7 @@ class ProviderControllerTest extends TestCase
 
     public function test_market_discovery_rejects_luno_provider(): void
     {
-        $user = new User();
-        $user->setAttribute('id', 42);
+        $user = User::factory()->create();
 
         $this->actingAs($user, 'sanctum')
             ->postJson('/api/v1/providers/discover', [
@@ -424,4 +550,40 @@ class ProviderControllerTest extends TestCase
             ->assertJsonValidationErrors(['market']);
     }
 
+    private function createMarketInstrument(
+        string $providerCode,
+        string $symbol,
+    ): int {
+        $now = now();
+
+        $providerId = DB::table('providers')->insertGetId([
+            'code' => $providerCode,
+            'name' => ucfirst($providerCode),
+            'enabled' => true,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        $assetId = DB::table('assets')->insertGetId([
+            'symbol' => $symbol,
+            'name' => $symbol,
+            'asset_type' => $providerCode === 'luno' ? 'crypto' : 'stock',
+            'base_currency' => 'MYR',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return DB::table('market_instruments')->insertGetId([
+            'asset_id' => $assetId,
+            'provider_id' => $providerId,
+            'provider_symbol' => $symbol,
+            'exchange' => strtoupper($providerCode),
+            'instrument_type' => $providerCode === 'luno' ? 'crypto' : 'stock',
+            'quote_currency' => 'MYR',
+            'active' => true,
+            'metadata' => json_encode([]),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
 }

@@ -4,6 +4,7 @@ namespace App\Services\MarketData\Providers\Moomoo;
 
 use App\Services\MarketData\DTOs\NormalizedCandle;
 use App\Services\MarketData\DTOs\ProviderInstrument;
+use App\Services\MarketData\DTOs\CandleBatch;
 use App\Services\MarketData\Exceptions\InvalidProviderResponseException;
 use DateTimeImmutable;
 
@@ -88,31 +89,31 @@ class MoomooResponseMapper
         return $instruments;
     }
 
+    public const SUPPORTED_KLINE_TYPES = [
+        '1m' => 1,
+        '3m' => 10,
+        '5m' => 6,
+        '10m' => 26,
+        '15m' => 7,
+        '30m' => 8,
+        '1h' => 9,
+        '2h' => 14,
+        '3h' => 29,
+        '4h' => 15,
+        '1d' => 2,
+        '1w' => 3,
+        '1mo' => 4,
+    ];
+
     public function providerKlineType(string $timeframe): int
     {
-        $mapping = [
-            '1m' => 1,
-            '3m' => 10,
-            '5m' => 6,
-            '10m' => 26,
-            '15m' => 7,
-            '30m' => 8,
-            '1h' => 9,
-            '2h' => 14,
-            '3h' => 29,
-            '4h' => 15,
-            '1d' => 2,
-            '1w' => 3,
-            '1mo' => 4,
-        ];
-
-        if (!isset($mapping[$timeframe])) {
+        if (!isset(self::SUPPORTED_KLINE_TYPES[$timeframe])) {
             throw new InvalidProviderResponseException(
                 "Unsupported Moomoo timeframe: {$timeframe}"
             );
         }
 
-        return $mapping[$timeframe];
+        return self::SUPPORTED_KLINE_TYPES[$timeframe];
     }
 
 
@@ -223,12 +224,38 @@ class MoomooResponseMapper
         return $instruments;
     }
 
-
     public function mapCandles(
         array $payload,
         string $providerSymbol,
         string $timeframe,
     ): array {
+        return $this->mapCandleRows(
+            $payload,
+            $providerSymbol,
+            $timeframe,
+            false,
+        )->candles;
+    }
+
+    public function mapCandleBatch(
+        array $payload,
+        string $providerSymbol,
+        string $timeframe,
+    ): CandleBatch {
+        return $this->mapCandleRows(
+            $payload,
+            $providerSymbol,
+            $timeframe,
+            true,
+        );
+    }
+
+    private function mapCandleRows(
+        array $payload,
+        string $providerSymbol,
+        string $timeframe,
+        bool $rejectInvalidOhlc,
+    ): CandleBatch {
         $rows = $payload['data']['kline_list']
             ?? $payload['candles']
             ?? $payload['kline_list']
@@ -241,6 +268,8 @@ class MoomooResponseMapper
         }
 
         $mapped = [];
+        $rejectedCount = 0;
+
         foreach ($rows as $row) {
             if (!is_array($row)) {
                 throw new InvalidProviderResponseException(
@@ -252,13 +281,15 @@ class MoomooResponseMapper
                 ?? $row['timestamp']
                 ?? $row['time']
                 ?? null;
+
             $open = $row['open'] ?? null;
             $high = $row['high'] ?? null;
             $low = $row['low'] ?? null;
             $close = $row['close'] ?? null;
             $volume = $row['volume'] ?? null;
 
-            if (!is_int($timestamp) && !(is_string($timestamp) && ctype_digit($timestamp))) {
+            if (!is_int($timestamp)
+                && !(is_string($timestamp) && ctype_digit($timestamp))) {
                 throw new InvalidProviderResponseException(
                     'Moomoo candle timestamp is missing or invalid.'
                 );
@@ -275,21 +306,33 @@ class MoomooResponseMapper
             );
 
             $timestampSeconds = intdiv((int) $timestamp, 1000);
-            $mapped[] = new NormalizedCandle(
-                providerCode: 'moomoo',
-                providerSymbol: $providerSymbol,
-                timeframe: $timeframe,
-                timestamp: new DateTimeImmutable('@' . $timestampSeconds),
-                open: $open,
-                high: $high,
-                low: $low,
-                close: $close,
-                volume: $volume,
-                isComplete: isset($row['is_complete'])
-                    ? (bool) $row['is_complete']
-                    : true,
-                sourcePayload: $row,
-            );
+
+            try {
+                $mapped[] = new NormalizedCandle(
+                    providerCode: 'moomoo',
+                    providerSymbol: $providerSymbol,
+                    timeframe: $timeframe,
+                    timestamp: new DateTimeImmutable('@' . $timestampSeconds),
+                    open: $open,
+                    high: $high,
+                    low: $low,
+                    close: $close,
+                    volume: $volume,
+                    isComplete: isset($row['is_complete'])
+                        ? (bool) $row['is_complete']
+                        : true,
+                    sourcePayload: $row,
+                );
+            } catch (InvalidProviderResponseException $exception) {
+                if (
+                    !$rejectInvalidOhlc
+                    || $exception->getMessage() !== 'Candle OHLC values are invalid.'
+                ) {
+                    throw $exception;
+                }
+
+                $rejectedCount++;
+            }
         }
 
         usort(
@@ -298,8 +341,13 @@ class MoomooResponseMapper
                 $left->timestamp <=> $right->timestamp
         );
 
-        return $mapped;
+        return new CandleBatch(
+            candles: $mapped,
+            receivedCount: count($rows),
+            rejectedCount: $rejectedCount,
+        );
     }
+
 
     private function numberToDecimalString(mixed $value, string $field): string
     {

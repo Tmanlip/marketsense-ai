@@ -13,6 +13,92 @@ use Illuminate\Support\Facades\DB;
 class EloquentInstrumentRepository implements InstrumentRepository
 {
 
+    public function enrichMetadata(
+        int $instrumentId,
+        string $instrumentType,
+        array $metadata,
+    ): bool {
+        $instrumentType = strtolower(trim($instrumentType));
+
+        if ($instrumentType === '' || $instrumentType === 'unknown') {
+            return false;
+        }
+
+        $assetType = $this->assetType($instrumentType);
+
+        if ($assetType === 'unknown') {
+            return false;
+        }
+
+        return DB::transaction(function () use (
+            $instrumentId,
+            $instrumentType,
+            $assetType,
+            $metadata,
+        ) {
+            $instrument = MarketInstrument::query()
+                ->lockForUpdate()
+                ->find($instrumentId);
+
+            if ($instrument === null) {
+                return false;
+            }
+
+            $currentType = strtolower(trim($instrument->instrument_type));
+
+            // Do not overwrite an existing, conflicting classification.
+            if ($currentType !== 'unknown' && $currentType !== $instrumentType) {
+                return false;
+            }
+
+            $asset = Asset::query()
+                ->lockForUpdate()
+                ->find($instrument->asset_id);
+
+            if ($asset === null) {
+                return false;
+            }
+
+            // Respect the unique (symbol, asset_type) constraint.
+            $conflictingAsset = Asset::query()
+                ->where('symbol', $asset->symbol)
+                ->where('asset_type', $assetType)
+                ->where('id', '!=', $asset->id)
+                ->lockForUpdate()
+                ->exists();
+
+            if ($conflictingAsset) {
+                return false;
+            }
+
+            // Keep the same asset record and asset_id.
+            $asset->asset_type = $assetType;
+            $asset->save();
+
+            // Only accept meaningful enrichment metadata.
+            $verifiedMetadata = array_filter(
+                $metadata,
+                fn ($value) => $value !== null
+                    && !(is_string($value)
+                        && (
+                            trim($value) === ''
+                            || strtolower(trim($value)) === 'unknown'
+                        )),
+            );
+
+            $instrument->instrument_type = $instrumentType;
+            $instrument->metadata = $this->mergeMetadata(
+                $instrument->metadata ?? [],
+                $verifiedMetadata,
+            );
+
+            $instrument->save();
+
+            return true;
+        });
+    }
+
+
     public function persist(ProviderInstrument $instrument): int
     {
         return DB::transaction(function () use ($instrument) {
@@ -84,6 +170,225 @@ class EloquentInstrumentRepository implements InstrumentRepository
             return (int) $marketInstrument->id;
         });
     }
+
+
+    public function persistMany(array $instruments): array
+    {
+        if ($instruments === []) {
+            return [];
+        }
+
+        $uniqueInstruments = [];
+
+        foreach ($instruments as $instrument) {
+            if (!$instrument instanceof ProviderInstrument) {
+                throw new InvalidProviderResponseException(
+                    'Instrument discovery returned an invalid instrument.'
+                );
+            }
+
+            $uniqueInstruments[$instrument->providerSymbol] = $instrument;
+        }
+
+        $instrumentIds = [];
+
+        foreach (array_chunk(array_values($uniqueInstruments), 100) as $chunk) {
+            $chunkIds = DB::transaction(function () use ($chunk) {
+                $providerCode = $chunk[0]->providerCode;
+
+                foreach ($chunk as $instrument) {
+                    if ($instrument->providerCode !== $providerCode) {
+                        throw new InvalidProviderResponseException(
+                            'A persistence batch cannot contain multiple providers.'
+                        );
+                    }
+                }
+
+                $provider = Provider::query()
+                    ->where('code', $providerCode)
+                    ->first();
+
+                if ($provider === null) {
+                    throw new InvalidProviderResponseException(
+                        'Provider record does not exist for discovered instruments.'
+                    );
+                }
+
+                $symbols = array_map(
+                    fn ($instrument) => $instrument->providerSymbol,
+                    $chunk
+                );
+
+                $existingInstruments = MarketInstrument::query()
+                    ->where('provider_id', $provider->id)
+                    ->whereIn('provider_symbol', $symbols)
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('provider_symbol');
+
+                $records = [];
+                $assetIdentities = [];
+
+                foreach ($chunk as $instrument) {
+                    $existing = $existingInstruments->get(
+                        $instrument->providerSymbol
+                    );
+
+                    $instrumentType = $this->resolveInstrumentType(
+                        $instrument->instrumentType,
+                        $existing?->instrument_type,
+                    );
+
+                    $metadata = $this->mergeMetadata(
+                        $existing?->metadata ?? [],
+                        $instrument->metadata,
+                    );
+
+                    $assetSymbol = $this->assetSymbol(
+                        $instrument,
+                        $metadata
+                    );
+
+                    $assetType = $this->assetType($instrumentType);
+
+                    $identity = $assetType . '|' . $assetSymbol;
+
+                    $assetIdentities[$identity] = [
+                        'symbol' => $assetSymbol,
+                        'asset_type' => $assetType,
+                        'name' => $instrumentType === 'crypto_pair'
+                            ? $assetSymbol
+                            : $instrument->name,
+                        'base_currency' => $metadata['base_currency']
+                            ?? $this->baseCurrency($instrumentType, $metadata),
+                    ];
+
+                    $records[] = [
+                        'instrument' => $instrument,
+                        'existing' => $existing,
+                        'identity' => $identity,
+                        'instrument_type' => $instrumentType,
+                        'metadata' => $metadata,
+                    ];
+                }
+
+                $assetSymbols = array_values(array_unique(array_column(
+                    array_values($assetIdentities),
+                    'symbol'
+                )));
+
+                $assetTypes = array_values(array_unique(array_column(
+                    array_values($assetIdentities),
+                    'asset_type'
+                )));
+
+                $existingAssets = Asset::query()
+                    ->whereIn('symbol', $assetSymbols)
+                    ->whereIn('asset_type', $assetTypes)
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy(fn ($asset) => $asset->asset_type . '|' . $asset->symbol);
+
+                $now = now();
+                $assetRows = [];
+
+                foreach ($assetIdentities as $identity => $assetData) {
+                    $existingAsset = $existingAssets->get($identity);
+
+                    $baseCurrency = $assetData['base_currency'];
+
+                    if (!is_string($baseCurrency) || trim($baseCurrency) === '') {
+                        $baseCurrency = $existingAsset?->base_currency;
+                    }
+
+                    $assetRows[] = [
+                        'symbol' => $assetData['symbol'],
+                        'asset_type' => $assetData['asset_type'],
+                        'name' => $assetData['name'],
+                        'base_currency' => $baseCurrency,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                Asset::query()->upsert(
+                    $assetRows,
+                    ['symbol', 'asset_type'],
+                    ['name', 'base_currency', 'updated_at']
+                );
+
+                $assets = Asset::query()
+                    ->whereIn('symbol', $assetSymbols)
+                    ->whereIn('asset_type', $assetTypes)
+                    ->get()
+                    ->keyBy(fn ($asset) => $asset->asset_type . '|' . $asset->symbol);
+
+                $marketRows = [];
+
+                foreach ($records as $record) {
+                    $instrument = $record['instrument'];
+                    $existing = $record['existing'];
+
+                    $asset = $assets->get($record['identity']);
+
+                    if ($asset === null) {
+                        throw new InvalidProviderResponseException(
+                            'Asset could not be resolved after bulk persistence.'
+                        );
+                    }
+
+                    $marketRows[] = [
+                        'provider_id' => $provider->id,
+                        'provider_symbol' => $instrument->providerSymbol,
+                        'asset_id' => $asset->id,
+                        'exchange' => $instrument->market
+                            ?? $existing?->exchange,
+                        'instrument_type' => $record['instrument_type'],
+                        'quote_currency' => $instrument->quoteCurrency
+                            ?? $existing?->quote_currency,
+                        'active' => $instrument->active,
+                        'metadata' => json_encode(
+                            $record['metadata'],
+                            JSON_THROW_ON_ERROR
+                        ),
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                }
+
+                MarketInstrument::query()->upsert(
+                    $marketRows,
+                    ['provider_id', 'provider_symbol'],
+                    [
+                        'asset_id',
+                        'exchange',
+                        'instrument_type',
+                        'quote_currency',
+                        'active',
+                        'metadata',
+                        'updated_at',
+                    ]
+                );
+
+                $persistedIds = MarketInstrument::query()
+                    ->where('provider_id', $provider->id)
+                    ->whereIn('provider_symbol', $symbols)
+                    ->pluck('id', 'provider_symbol');
+
+                return array_map(
+                    fn ($instrument) => (int) $persistedIds->get(
+                        $instrument->providerSymbol
+                    ),
+                    $chunk
+                );
+            });
+
+            array_push($instrumentIds, ...$chunkIds);
+        }
+
+        return $instrumentIds;
+    }
+
 
     private function resolveInstrumentType(
         string $incomingType,

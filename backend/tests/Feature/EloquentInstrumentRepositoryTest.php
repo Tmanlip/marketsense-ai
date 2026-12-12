@@ -239,4 +239,282 @@ class EloquentInstrumentRepositoryTest extends TestCase
         $this->assertDatabaseCount('market_instruments', 1);
     }
 
+    public function test_persist_many_creates_multiple_instruments_and_returns_their_ids(): void
+    {
+        Provider::query()->create([
+            'code' => 'moomoo',
+            'name' => 'Moomoo',
+            'enabled' => true,
+        ]);
+
+        $repository = new EloquentInstrumentRepository();
+
+        $instruments = [
+            new ProviderInstrument(
+                providerCode: 'moomoo',
+                providerSymbol: 'US.AAPL',
+                name: 'Apple Inc.',
+                market: 'NASDAQ',
+                instrumentType: 'stock',
+                quoteCurrency: 'USD',
+                active: true,
+                metadata: ['security_type' => 'STOCK'],
+            ),
+            new ProviderInstrument(
+                providerCode: 'moomoo',
+                providerSymbol: 'US.MSFT',
+                name: 'Microsoft Corporation',
+                market: 'NASDAQ',
+                instrumentType: 'stock',
+                quoteCurrency: 'USD',
+                active: true,
+                metadata: ['security_type' => 'STOCK'],
+            ),
+        ];
+
+        $ids = $repository->persistMany($instruments);
+
+        $this->assertCount(2, $ids);
+        $this->assertDatabaseCount('market_instruments', 2);
+        $this->assertDatabaseCount('assets', 2);
+
+        $this->assertDatabaseHas('market_instruments', [
+            'id' => $ids[0],
+            'provider_symbol' => 'US.AAPL',
+        ]);
+
+        $this->assertDatabaseHas('market_instruments', [
+            'id' => $ids[1],
+            'provider_symbol' => 'US.MSFT',
+        ]);
+    }
+
+    public function test_persist_many_deduplicates_repeated_provider_symbols(): void
+    {
+        Provider::query()->create([
+            'code' => 'moomoo',
+            'name' => 'Moomoo',
+            'enabled' => true,
+        ]);
+
+        $repository = new EloquentInstrumentRepository();
+
+        $instruments = [
+            new ProviderInstrument(
+                providerCode: 'moomoo',
+                providerSymbol: 'US.AAPL',
+                name: 'Apple Inc.',
+                market: 'NASDAQ',
+                instrumentType: 'unknown',
+                quoteCurrency: null,
+                active: true,
+                metadata: ['discovery_source' => 'stock_screen'],
+            ),
+            new ProviderInstrument(
+                providerCode: 'moomoo',
+                providerSymbol: 'US.AAPL',
+                name: 'Apple Inc.',
+                market: 'NASDAQ',
+                instrumentType: 'stock',
+                quoteCurrency: 'USD',
+                active: true,
+                metadata: ['security_type' => 'STOCK'],
+            ),
+        ];
+
+        $ids = $repository->persistMany($instruments);
+
+        $this->assertCount(1, $ids);
+        $this->assertDatabaseCount('market_instruments', 1);
+
+        $instrument = MarketInstrument::with('asset')
+            ->findOrFail($ids[0]);
+
+        $this->assertSame('stock', $instrument->instrument_type);
+        $this->assertSame('STOCK', $instrument->metadata['security_type']);
+        $this->assertSame('USD', $instrument->quote_currency);
+    }
+
+    public function test_persist_many_preserves_existing_enriched_metadata(): void
+    {
+        Provider::query()->create([
+            'code' => 'moomoo',
+            'name' => 'Moomoo',
+            'enabled' => true,
+        ]);
+
+        $repository = new EloquentInstrumentRepository();
+
+        $existingId = $repository->persist(new ProviderInstrument(
+            providerCode: 'moomoo',
+            providerSymbol: 'BMS.1155',
+            name: 'MAYBANK',
+            market: 'BMS',
+            instrumentType: 'stock',
+            quoteCurrency: 'MYR',
+            active: true,
+            metadata: [
+                'stock_id' => 83893613193641,
+                'security_type' => 'STOCK',
+            ],
+        ));
+
+        $ids = $repository->persistMany([
+            new ProviderInstrument(
+                providerCode: 'moomoo',
+                providerSymbol: 'BMS.1155',
+                name: 'MAYBANK',
+                market: 'BMS',
+                instrumentType: 'unknown',
+                quoteCurrency: null,
+                active: true,
+                metadata: [
+                    'discovery_source' => 'stock_screen',
+                ],
+            ),
+        ]);
+
+        $instrument = MarketInstrument::with('asset')
+            ->findOrFail($ids[0]);
+
+        $this->assertSame($existingId, $ids[0]);
+        $this->assertSame('stock', $instrument->instrument_type);
+        $this->assertSame('MYR', $instrument->quote_currency);
+        $this->assertSame(83893613193641, $instrument->metadata['stock_id']);
+        $this->assertSame('STOCK', $instrument->metadata['security_type']);
+        $this->assertSame('stock_screen', $instrument->metadata['discovery_source']);
+        $this->assertDatabaseCount('market_instruments', 1);
+    }
+
+    public function test_persist_many_returns_empty_array_for_empty_input(): void
+    {
+        $repository = new EloquentInstrumentRepository();
+
+        $ids = $repository->persistMany([]);
+
+        $this->assertSame([], $ids);
+        $this->assertDatabaseCount('market_instruments', 0);
+        $this->assertDatabaseCount('assets', 0);
+    }
+
+    public function test_persist_many_processes_instruments_across_multiple_batches(): void
+    {
+        Provider::query()->create([
+            'code' => 'moomoo',
+            'name' => 'Moomoo',
+            'enabled' => true,
+        ]);
+
+        $repository = new EloquentInstrumentRepository();
+
+        $instruments = [];
+
+        for ($i = 1; $i <= 101; $i++) {
+            $symbol = sprintf('US.STK%03d', $i);
+
+            $instruments[] = new ProviderInstrument(
+                providerCode: 'moomoo',
+                providerSymbol: $symbol,
+                name: 'Test Stock ' . $i,
+                market: 'NASDAQ',
+                instrumentType: 'stock',
+                quoteCurrency: 'USD',
+                active: true,
+                metadata: ['security_type' => 'STOCK'],
+            );
+        }
+
+        $ids = $repository->persistMany($instruments);
+
+        $this->assertCount(101, $ids);
+        $this->assertCount(101, array_unique($ids));
+        $this->assertDatabaseCount('market_instruments', 101);
+        $this->assertDatabaseCount('assets', 101);
+    }
+
+    public function test_enrichment_updates_classification_without_changing_asset_or_quote_currency(): void
+    {
+        Provider::query()->create([
+            'code' => 'moomoo',
+            'name' => 'Moomoo',
+            'enabled' => true,
+        ]);
+
+        $repository = new EloquentInstrumentRepository();
+
+        $instrumentId = $repository->persist(new ProviderInstrument(
+            providerCode: 'moomoo',
+            providerSymbol: 'US.AAPL',
+            name: 'Apple',
+            market: 'US',
+            instrumentType: 'unknown',
+            quoteCurrency: 'USD',
+            active: true,
+            metadata: [
+                'discovery_source' => 'stock_screen',
+                'stock_id' => 205189,
+            ],
+        ));
+
+        $instrumentBefore = MarketInstrument::findOrFail($instrumentId);
+        $originalAssetId = $instrumentBefore->asset_id;
+
+        $result = $repository->enrichMetadata(
+            $instrumentId,
+            'stock',
+            [
+                'security_type' => 'STOCK',
+                'stock_id' => 205189,
+            ],
+        );
+
+        $instrument = MarketInstrument::findOrFail($instrumentId);
+
+        $this->assertTrue($result);
+        $this->assertSame($originalAssetId, $instrument->asset_id);
+        $this->assertSame('USD', $instrument->quote_currency);
+        $this->assertSame('stock', $instrument->instrument_type);
+        $this->assertSame('stock_screen', $instrument->metadata['discovery_source']);
+        $this->assertSame('STOCK', $instrument->metadata['security_type']);
+        $this->assertSame(205189, $instrument->metadata['stock_id']);
+    }
+
+    public function test_enrichment_rejects_unknown_classification(): void
+    {
+        Provider::query()->create([
+            'code' => 'moomoo',
+            'name' => 'Moomoo',
+            'enabled' => true,
+        ]);
+
+        $repository = new EloquentInstrumentRepository();
+
+        $instrumentId = $repository->persist(new ProviderInstrument(
+            providerCode: 'moomoo',
+            providerSymbol: 'US.AAPL',
+            name: 'Apple',
+            market: 'US',
+            instrumentType: 'stock',
+            quoteCurrency: 'USD',
+            active: true,
+            metadata: [
+                'security_type' => 'STOCK',
+            ],
+        ));
+
+        $result = $repository->enrichMetadata(
+            $instrumentId,
+            'unknown',
+            [
+                'security_type' => 'unknown',
+            ],
+        );
+
+        $instrument = MarketInstrument::findOrFail($instrumentId);
+
+        $this->assertFalse($result);
+        $this->assertSame('stock', $instrument->instrument_type);
+        $this->assertSame('STOCK', $instrument->metadata['security_type']);
+    }
+
 }

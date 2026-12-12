@@ -7,22 +7,40 @@ import {
   Button,
   Chip,
   CircularProgress,
+  FormControl,
+  InputLabel,
   List,
   ListItemButton,
   ListItemText,
+  MenuItem,
+  Pagination,
   Paper,
+  Select,
   Stack,
   TextField,
   Typography,
 } from '@mui/material'
 
 import { useInstruments } from '../hooks/useInstruments'
-import type { MarketInstrument } from '../types'
+import {
+  useDiscoveryRun,
+  useStartDiscovery,
+} from '../hooks/useDiscovery'
+
+import type {
+  DiscoveryRequest,
+  MarketInstrument,
+} from '../types'
 
 interface InstrumentSearchProps {
   onSelect: (instrument: MarketInstrument) => void
   selectedInstrumentId: number | null
 }
+
+type DiscoveryMode = 'stocks' | 'etf' | 'keyword' | 'pairs'
+
+const stockMarkets = ['HK', 'US', 'MY']
+const etfMarkets = ['HK', 'US', 'JP', 'AU', 'SG', 'CA', 'MY', 'CN']
 
 export default function InstrumentSearch({
   onSelect,
@@ -31,25 +49,116 @@ export default function InstrumentSearch({
   const [searchInput, setSearchInput] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
 
-    const {
+  const [providerFilter, setProviderFilter] =
+    useState<'all' | 'moomoo' | 'luno'>('all')
+
+  const [page, setPage] = useState(1)
+
+  const [provider, setProvider] = useState<'moomoo' | 'luno'>('moomoo')
+  const [discoveryMode, setDiscoveryMode] =
+    useState<DiscoveryMode>('stocks')
+  const [market, setMarket] = useState('MY')
+  const [keyword, setKeyword] = useState('')
+  const [pairInput, setPairInput] = useState('')
+  const [discoveryRunId, setDiscoveryRunId] =
+    useState<number | null>(null)
+
+  const {
     data,
     isLoading,
     isError,
     error,
-    } = useInstruments({
+  } = useInstruments({
     q: searchTerm || undefined,
+    provider: providerFilter === 'all'
+      ? undefined
+      : providerFilter,
     per_page: 20,
+    page,
     active: true,
-    })
+  })
+
+  const startDiscovery = useStartDiscovery()
+  const discoveryRun = useDiscoveryRun(discoveryRunId)
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    setPage(1)
     setSearchTerm(searchInput.trim())
   }
 
+  function handleProviderChange(value: 'moomoo' | 'luno') {
+    setProvider(value)
+
+    if (value === 'luno') {
+      setDiscoveryMode('pairs')
+    } else {
+      setDiscoveryMode('stocks')
+    }
+
+    setMarket('MY')
+  }
+
+  async function handleDiscovery(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    let payload: DiscoveryRequest
+
+    if (provider === 'luno') {
+      const pairs = pairInput
+        .split(',')
+        .map((pair) => pair.trim().toUpperCase())
+        .filter(Boolean)
+
+      payload = {
+        provider: 'luno',
+        pairs: pairs.length > 0 ? pairs : undefined,
+      }
+    } else if (discoveryMode === 'stocks') {
+      payload = {
+        provider: 'moomoo',
+        market: market as DiscoveryRequest['market'],
+      }
+    } else if (discoveryMode === 'etf') {
+      payload = {
+        provider: 'moomoo',
+        category: 'etf',
+        market: market as DiscoveryRequest['market'],
+      }
+    } else {
+      payload = {
+        provider: 'moomoo',
+        keyword: keyword.trim(),
+        page_size: 10,
+      }
+    }
+
+    try {
+      const result = await startDiscovery.mutateAsync(payload)
+      setDiscoveryRunId(result.run_id)
+    } catch {
+      // The mutation error is displayed below.
+    }
+  }
+
+  const currentDiscovery = discoveryRun.data
+  const discoveryStatus = currentDiscovery?.status
+
+  const isDiscoveryActive =
+    discoveryStatus === 'queued' ||
+    discoveryStatus === 'running'
+
+  const discoverySeverity =
+    discoveryStatus === 'succeeded'
+      ? 'success'
+      : discoveryStatus === 'failed'
+        ? 'error'
+        : 'info'
+
   return (
     <Paper variant="outlined" sx={{ p: 3 }}>
-      <Stack spacing={2}>
+      <Stack spacing={3}>
+        {/* Instrument search */}
         <Box>
           <Typography variant="h6" fontWeight={700}>
             Instrument Search
@@ -86,6 +195,226 @@ export default function InstrumentSearch({
           </Stack>
         </Box>
 
+                <FormControl fullWidth size="small">
+          <InputLabel id="instrument-provider-filter-label">
+            Filter provider
+          </InputLabel>
+
+          <Select
+            labelId="instrument-provider-filter-label"
+            value={providerFilter}
+            label="Filter provider"
+            onChange={(event) => {
+              setProviderFilter(
+                event.target.value as 'all' | 'moomoo' | 'luno',
+              )
+              setPage(1)
+            }}
+          >
+            <MenuItem value="all">All providers</MenuItem>
+            <MenuItem value="moomoo">Moomoo</MenuItem>
+            <MenuItem value="luno">Luno</MenuItem>
+          </Select>
+        </FormControl>
+
+        {/* Catalogue discovery */}
+        <Box>
+          <Typography variant="h6" fontWeight={700}>
+            Instrument Catalogue Discovery
+          </Typography>
+
+          <Typography variant="body2" color="text.secondary">
+            Discover instruments exposed by your connected market data
+            providers and add them to your local catalogue.
+          </Typography>
+        </Box>
+
+        <Box component="form" onSubmit={handleDiscovery}>
+          <Stack spacing={2}>
+            <FormControl fullWidth size="small">
+              <InputLabel id="discovery-provider-label">
+                Provider
+              </InputLabel>
+
+              <Select
+                labelId="discovery-provider-label"
+                value={provider}
+                label="Provider"
+                onChange={(event) =>
+                  handleProviderChange(
+                    event.target.value as 'moomoo' | 'luno',
+                  )
+                }
+              >
+                <MenuItem value="moomoo">Moomoo</MenuItem>
+                <MenuItem value="luno">Luno</MenuItem>
+              </Select>
+            </FormControl>
+
+            {provider === 'moomoo' && (
+              <>
+                <FormControl fullWidth size="small">
+                  <InputLabel id="discovery-mode-label">
+                    Discovery type
+                  </InputLabel>
+
+                  <Select
+                    labelId="discovery-mode-label"
+                    value={discoveryMode}
+                    label="Discovery type"
+                    onChange={(event) => {
+                      setDiscoveryMode(
+                        event.target.value as DiscoveryMode,
+                      )
+                    }}
+                  >
+                    <MenuItem value="stocks">
+                      Stock catalogue
+                    </MenuItem>
+                    <MenuItem value="etf">
+                      ETF catalogue
+                    </MenuItem>
+                    <MenuItem value="keyword">
+                      Keyword search
+                    </MenuItem>
+                  </Select>
+                </FormControl>
+
+                {discoveryMode !== 'keyword' ? (
+                  <FormControl fullWidth size="small">
+                    <InputLabel id="discovery-market-label">
+                      Market
+                    </InputLabel>
+
+                    <Select
+                      labelId="discovery-market-label"
+                      value={market}
+                      label="Market"
+                      onChange={(event) =>
+                        setMarket(event.target.value)
+                      }
+                    >
+                      {(discoveryMode === 'etf'
+                        ? etfMarkets
+                        : stockMarkets
+                      ).map((item) => (
+                        <MenuItem key={item} value={item}>
+                          {item}
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                ) : (
+                  <TextField
+                    fullWidth
+                    required
+                    size="small"
+                    label="Search keyword"
+                    placeholder="e.g. Apple, Maybank, Microsoft"
+                    value={keyword}
+                    onChange={(event) =>
+                      setKeyword(event.target.value)
+                    }
+                  />
+                )}
+              </>
+            )}
+
+            {provider === 'luno' && (
+              <TextField
+                fullWidth
+                size="small"
+                label="Trading pairs (optional)"
+                placeholder="e.g. XBTMYR, ETHMYR"
+                helperText="Separate multiple pairs with commas. Leave empty to use the provider's default discovery behaviour."
+                value={pairInput}
+                onChange={(event) =>
+                  setPairInput(event.target.value)
+                }
+              />
+            )}
+
+            <Button
+              type="submit"
+              variant="contained"
+              disabled={startDiscovery.isPending}
+            >
+              {startDiscovery.isPending
+                ? 'Submitting...'
+                : 'Start Discovery'}
+            </Button>
+          </Stack>
+        </Box>
+
+        {startDiscovery.isError && (
+          <Alert severity="error">
+            {startDiscovery.error instanceof Error
+              ? startDiscovery.error.message
+              : 'Unable to start instrument discovery.'}
+          </Alert>
+        )}
+
+        {discoveryRun.isError && (
+          <Alert severity="error">
+            Unable to retrieve discovery status. Please try refreshing
+            the page.
+          </Alert>
+        )}
+
+        {currentDiscovery && (
+          <Alert severity={discoverySeverity}>
+            <Stack spacing={1}>
+              <Typography fontWeight={700}>
+                Discovery #{currentDiscovery.run_id} ·{' '}
+                {currentDiscovery.provider.toUpperCase()}
+                {currentDiscovery.market
+                  ? ` · ${currentDiscovery.market}`
+                  : ''}
+                {currentDiscovery.category
+                  ? ` · ${currentDiscovery.category.toUpperCase()}`
+                  : ''}
+              </Typography>
+
+              <Typography variant="body2">
+                Status: {currentDiscovery.status.toUpperCase()}
+              </Typography>
+
+              {(discoveryStatus === 'succeeded' ||
+                discoveryStatus === 'failed') && (
+                <Typography variant="body2">
+                  Persisted: {currentDiscovery.persisted_count} /{' '}
+                  {currentDiscovery.total_count}
+                </Typography>
+              )}
+
+              {currentDiscovery.error_code && (
+                <Typography variant="body2">
+                  Error: {currentDiscovery.error_code}
+                </Typography>
+              )}
+
+              {isDiscoveryActive && (
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  alignItems="center"
+                >
+                  <CircularProgress size={16} />
+                  <Typography variant="caption">
+                    Waiting for the background worker...
+                  </Typography>
+                </Stack>
+              )}
+            </Stack>
+          </Alert>
+        )}
+
+        <Box>
+          <Typography variant="subtitle2" color="text.secondary">
+            Persisted catalogue
+          </Typography>
+        </Box>
+
         {isLoading && (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
             <CircularProgress size={28} />
@@ -103,7 +432,8 @@ export default function InstrumentSearch({
         {!isLoading && !isError && (
           <>
             <Typography variant="caption" color="text.secondary">
-              {data?.total ?? 0} instruments found
+              Showing {data?.from ?? 0}–{data?.to ?? 0} of{' '}
+              {data?.total ?? 0} instruments
             </Typography>
 
             {data?.data.length === 0 ? (
@@ -154,6 +484,22 @@ export default function InstrumentSearch({
                 ))}
               </List>
             )}
+
+              {data && data.last_page > 1 && (
+                <Stack spacing={1} alignItems="center" sx={{ mt: 2 }}>
+                  <Pagination
+                    count={data.last_page}
+                    page={page}
+                    onChange={(_, nextPage) => setPage(nextPage)}
+                    color="primary"
+                    shape="rounded"
+                  />
+
+                  <Typography variant="caption" color="text.secondary">
+                    Page {data.current_page} of {data.last_page}
+                  </Typography>
+                </Stack>
+              )}
           </>
         )}
       </Stack>

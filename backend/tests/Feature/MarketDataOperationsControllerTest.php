@@ -270,13 +270,23 @@ class MarketDataOperationsControllerTest extends TestCase
 
     public function test_ingestion_history_rejects_invalid_filters(): void
     {
-        $this->actingAs($this->authenticatedUser(), 'sanctum')
+        $user = $this->authenticatedUser();
+
+        // Test unsupported provider timeframe.
+        $this->actingAs($user, 'sanctum')
             ->getJson(
-                "/api/v1/market-instruments/{$this->instrumentId}/ingestion-runs?timeframe=invalid&per_page=101&page=0"
+                "/api/v1/market-instruments/{$this->instrumentId}/ingestion-runs?timeframe=8h"
+            )
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['timeframe']);
+
+        // Test pagination validation independently.
+        $this->actingAs($user, 'sanctum')
+            ->getJson(
+                "/api/v1/market-instruments/{$this->instrumentId}/ingestion-runs?per_page=101&page=0"
             )
             ->assertUnprocessable()
             ->assertJsonValidationErrors([
-                'timeframe',
                 'per_page',
                 'page',
             ]);

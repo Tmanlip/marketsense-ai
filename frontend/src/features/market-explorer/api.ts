@@ -9,6 +9,9 @@ import type {
   CandleSearchParams,
   MarketFreshness,
   IngestionRun,
+  DiscoveryRequest,
+  DiscoveryQueuedResponse,
+  DiscoveryRun,
 } from './types'
 
 // Search persisted market instruments.
@@ -54,6 +57,71 @@ export async function getCandles(
   return response.data
 }
 
+
+
+// Retrieve the latest candles within the requested date range.
+// By default, limit chart data to 2,000 candles.
+// Pass null as maxCandles to retrieve the complete history.
+export async function getLatestCandles(
+  instrumentId: number,
+  params: CandleSearchParams,
+  maxCandles: number | null = 2000,
+): Promise<PaginatedResponse<MarketCandle>> {
+  const pageSize = 500
+
+  // Request lightweight pagination metadata first.
+  const metadata = await getCandles(instrumentId, {
+    ...params,
+    per_page: 1,
+    page: 1,
+  })
+
+  if (metadata.total === 0) {
+    return {
+      ...metadata,
+      data: [],
+      current_page: 1,
+      per_page: pageSize,
+      from: null,
+      to: null,
+    }
+  }
+
+  const lastPage = Math.ceil(metadata.total / pageSize)
+
+  const pagesToFetch =
+    maxCandles === null
+      ? lastPage
+      : Math.min(lastPage, Math.ceil(maxCandles / pageSize))
+
+  // Fetch the newest pages, preserving chronological order.
+  const firstPage = lastPage - pagesToFetch + 1
+
+  const pages = await Promise.all(
+    Array.from({ length: pagesToFetch }, (_, index) =>
+      getCandles(instrumentId, {
+        ...params,
+        per_page: pageSize,
+        page: firstPage + index,
+      }),
+    ),
+  )
+
+  const allCandles = pages.flatMap((page) => page.data)
+
+  return {
+    ...metadata,
+    data: allCandles,
+    current_page: firstPage,
+    last_page: lastPage,
+    per_page: pageSize,
+    from: (firstPage - 1) * pageSize + 1,
+    to: (firstPage - 1) * pageSize + allCandles.length,
+    next_page_url: null,
+    prev_page_url: null,
+  }
+}
+
 // Retrieve market data freshness.
 export async function getMarketFreshness(
   instrumentId: number,
@@ -83,6 +151,34 @@ export async function getIngestionRuns(
   >(`/market-instruments/${instrumentId}/ingestion-runs`, {
     params,
   })
+
+  return response.data
+}
+
+
+/**
+ * Start an asynchronous instrument catalogue discovery.
+ */
+export async function startDiscovery(
+  payload: DiscoveryRequest,
+): Promise<DiscoveryQueuedResponse> {
+  const response = await api.post<DiscoveryQueuedResponse>(
+    '/providers/discover',
+    payload,
+  )
+
+  return response.data
+}
+
+/**
+ * Retrieve the status of an instrument discovery run.
+ */
+export async function getDiscoveryRun(
+  runId: number,
+): Promise<DiscoveryRun> {
+  const response = await api.get<DiscoveryRun>(
+    `/providers/discover/${runId}`,
+  )
 
   return response.data
 }

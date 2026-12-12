@@ -3,19 +3,22 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\InstrumentDiscoveryJob;
+use App\Models\InstrumentDiscoveryRun;
 use App\Services\MarketData\CandleIngestionService;
 use App\Services\MarketData\Exceptions\InvalidProviderResponseException;
 use App\Services\MarketData\Exceptions\ProviderAuthenticationException;
 use App\Services\MarketData\Exceptions\ProviderRateLimitException;
 use App\Services\MarketData\Exceptions\ProviderUnavailableException;
-use App\Services\MarketData\Contracts\MarketCatalogueProvider;
-use App\Services\MarketData\InstrumentDiscoveryService;
 use App\Services\MarketData\ProviderRegistry;
-use Illuminate\Support\Facades\Log;
 use App\Services\MarketData\Providers\Moomoo\MoomooAuthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
+use App\Models\MarketInstrument;
+use App\Services\MarketData\ProviderTimeframeCapabilities;
 use Throwable;
 
 class ProviderController extends Controller
@@ -103,121 +106,170 @@ class ProviderController extends Controller
         ]);
     }
 
-
-    public function discover(
-        Request $request,
-        ProviderRegistry $registry,
-        InstrumentDiscoveryService $discovery,
-    ): JsonResponse {
+    public function discover(Request $request): JsonResponse
+    {
         $validated = $request->validate([
             'provider' => ['required', 'string', 'in:luno,moomoo'],
+            'category' => ['nullable', 'string', 'in:etf'],
             'keyword' => ['nullable', 'string', 'max:200'],
             'pairs' => ['nullable', 'array', 'max:100'],
             'pairs.*' => ['string', 'max:50'],
             'page_size' => ['nullable', 'integer', 'min:1', 'max:100'],
-            'market' => ['nullable', 'string', 'in:HK,US,MY'],
-            'market_page_size' => ['nullable', 'integer', 'min:1', 'max:300'],
+            'market' => [
+                'nullable',
+                'string',
+                'in:HK,US,MY,JP,AU,SG,CA,CN',
+            ],
+            'market_page_size' => [
+                'nullable',
+                'integer',
+                'min:1',
+                'max:500',
+            ],
         ]);
 
+        $providerCode = $validated['provider'];
+        $category = $validated['category'] ?? null;
         $market = $validated['market'] ?? null;
         $keyword = $validated['keyword'] ?? null;
 
-        if ($market !== null && $validated['provider'] !== 'moomoo') {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'market' => 'Market catalogue discovery is only supported by Moomoo.',
-            ]);
+        if ($category === 'etf') {
+            if ($providerCode !== 'moomoo') {
+                throw ValidationException::withMessages([
+                    'provider' => 'ETF catalogue discovery is only supported by Moomoo.',
+                ]);
+            }
+
+            if ($market === null) {
+                throw ValidationException::withMessages([
+                    'market' => 'A market is required for ETF catalogue discovery.',
+                ]);
+            }
+
+            if ($keyword !== null) {
+                throw ValidationException::withMessages([
+                    'keyword' => 'Use either keyword discovery or ETF catalogue discovery, not both.',
+                ]);
+            }
+        } elseif ($market !== null) {
+            if ($providerCode !== 'moomoo') {
+                throw ValidationException::withMessages([
+                    'market' => 'Market catalogue discovery is only supported by Moomoo.',
+                ]);
+            }
+
+            if (!in_array($market, ['HK', 'US', 'MY'], true)) {
+                throw ValidationException::withMessages([
+                    'market' => 'Stock catalogue discovery currently supports HK, US and MY only.',
+                ]);
+            }
+
+            if ($keyword !== null) {
+                throw ValidationException::withMessages([
+                    'keyword' => 'Use either keyword discovery or market catalogue discovery, not both.',
+                ]);
+            }
         }
 
-        if ($market !== null && $keyword !== null) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'keyword' => 'Use either keyword discovery or market catalogue discovery, not both.',
-            ]);
-        }
-
-        if ($validated['provider'] === 'moomoo' && $market === null
+        if (
+            $providerCode === 'moomoo'
+            && $category === null
+            && $market === null
             && empty($keyword)
         ) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
+            throw ValidationException::withMessages([
                 'keyword' => 'A Moomoo search keyword is required.',
             ]);
         }
 
-        try {
-            $provider = $registry->resolve($validated['provider']);
-
-            if ($market !== null) {
-                if (!$provider instanceof MarketCatalogueProvider) {
-                    throw new InvalidProviderResponseException(
-                        'Provider does not support market catalogue discovery.'
-                    );
-                }
-
-                $result = $discovery->discoverMarket(
-                    $provider,
-                    $market,
-                    $validated['market_page_size'] ?? 300,
-                );
-            } else {
-                $filters = $validated['provider'] === 'luno'
-                    ? ['pairs' => $validated['pairs'] ?? null]
-                    : [
-                        'keyword' => $keyword,
-                        'page_size' => $validated['page_size'] ?? 10,
-                    ];
-
-                $result = $discovery->discover($provider, $filters);
-            }
-
-            return response()->json($result);
-        } catch (ProviderAuthenticationException $exception) {
-            return $this->providerError(
-                'authentication_required',
-                'Provider authorization is required.',
-                401,
-            );
-        } catch (ProviderRateLimitException $exception) {
-            return $this->providerError(
-                'rate_limited',
-                'Provider rate limit reached.',
-                429,
-            );
-        } catch (ProviderUnavailableException|InvalidProviderResponseException $exception) {
-            \Illuminate\Support\Facades\Log::warning(
-                'Market instrument discovery failed.',
-                [
-                    'provider' => $validated['provider'],
-                    'market' => $validated['market'] ?? null,
-                    'exception' => get_class($exception),
-                    'message' => $exception->getMessage(),
-                ]
-            );
-
-            return $this->providerError(
-                'provider_unavailable',
-                'Provider data is unavailable.',
-                502,
-            );
+        // Store only the parameters required by the discovery job.
+        if ($category === 'etf' || $market !== null) {
+            $filters = [
+                'market_page_size' => $validated['market_page_size']
+                    ?? ($category === 'etf' ? 500 : 300),
+            ];
+        } elseif ($providerCode === 'luno') {
+            $filters = [
+                'pairs' => $validated['pairs'] ?? null,
+            ];
+        } else {
+            $filters = [
+                'keyword' => $keyword,
+                'page_size' => $validated['page_size'] ?? 10,
+            ];
         }
+
+        $run = InstrumentDiscoveryRun::query()->create([
+            'user_id' => $request->user()->id,
+            'provider_code' => $providerCode,
+            'category' => $category,
+            'market' => $market,
+            'filters' => $filters,
+            'status' => 'queued',
+        ]);
+
+        InstrumentDiscoveryJob::dispatch($run->id);
+
+        return response()->json([
+            'run_id' => $run->id,
+            'status' => $run->status,
+            'status_url' => url("/api/v1/providers/discover/{$run->id}"),
+        ], 202);
+    }
+
+    public function showDiscoveryRun(
+        Request $request,
+        int $run,
+    ): JsonResponse {
+        $discoveryRun = InstrumentDiscoveryRun::query()
+            ->where('user_id', $request->user()->id)
+            ->findOrFail($run);
+
+        return response()->json([
+            'run_id' => $discoveryRun->id,
+            'provider' => $discoveryRun->provider_code,
+            'category' => $discoveryRun->category,
+            'market' => $discoveryRun->market,
+            'status' => $discoveryRun->status,
+            'total_count' => $discoveryRun->total_count,
+            'persisted_count' => $discoveryRun->persisted_count,
+            'error_code' => $discoveryRun->error_code,
+            'started_at' => $discoveryRun->started_at,
+            'completed_at' => $discoveryRun->completed_at,
+            'created_at' => $discoveryRun->created_at,
+        ]);
     }
 
     public function sync(
         Request $request,
         CandleIngestionService $ingestion,
+        ProviderTimeframeCapabilities $timeframeCapabilities,
     ): JsonResponse {
         $validated = $request->validate([
             'instrument_id' => ['required', 'integer', 'min:1'],
-            'timeframe' => [
-                'required',
-                'string',
-                'in:1m,3m,5m,10m,15m,30m,1h,2h,3h,4h,8h,1d,3d,1w,1mo',
-            ],
+            'timeframe' => ['required', 'string', 'max:10'],
             'from' => ['nullable', 'date'],
             'to' => ['nullable', 'date'],
         ]);
 
+        $marketInstrument = MarketInstrument::query()
+            ->findOrFail((int) $validated['instrument_id']);
+
+        if (!$timeframeCapabilities->supports(
+            $marketInstrument,
+            $validated['timeframe'],
+        )) {
+            throw ValidationException::withMessages([
+                'timeframe' => [
+                    "The {$validated['timeframe']} timeframe is not supported by the {$marketInstrument->provider->code} provider.",
+                ],
+            ]);
+        }
+
         $from = isset($validated['from'])
             ? Carbon::parse($validated['from'])->utc()
             : null;
+
         $to = isset($validated['to'])
             ? Carbon::parse($validated['to'])->utc()
             : null;
@@ -245,8 +297,7 @@ class ProviderController extends Controller
             );
         } catch (ProviderUnavailableException|InvalidProviderResponseException $exception) {
             Log::warning('Market instrument discovery failed.', [
-                'provider' => $validated['provider'],
-                'market' => $validated['market'] ?? null,
+                'provider' => $marketInstrument->provider->code,
                 'exception' => get_class($exception),
                 'message' => $exception->getMessage(),
             ]);
@@ -256,12 +307,9 @@ class ProviderController extends Controller
                 'Provider data is unavailable.',
                 502,
             );
-        }
-
-        catch (\Throwable $exception) {
+        } catch (Throwable $exception) {
             Log::error('Unexpected market discovery exception.', [
-                'provider' => $validated['provider'],
-                'market' => $validated['market'] ?? null,
+                'provider' => $marketInstrument->provider->code,
                 'exception' => get_class($exception),
                 'message' => $exception->getMessage(),
             ]);

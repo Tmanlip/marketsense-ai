@@ -13,6 +13,7 @@ use App\Services\MarketData\Exceptions\ProviderRateLimitException;
 use App\Services\MarketData\Exceptions\ProviderUnavailableException;
 use DateTimeInterface;
 use Throwable;
+use App\Services\MarketData\Contracts\CandleBatchProvider;
 
 class CandleIngestionService
 {
@@ -69,17 +70,34 @@ class CandleIngestionService
         try {
             $provider = $this->providers->resolve($providerCode);
 
-            $normalized = $provider->getCandles(
-                $instrument->provider_symbol,
-                $timeframe,
-                $from,
-                $to,
-            );
+            if ($provider instanceof CandleBatchProvider) {
+                $batch = $provider->getCandleBatch(
+                    $instrument->provider_symbol,
+                    $timeframe,
+                    $from,
+                    $to
+                );
 
-            $this->ingestionRuns->recordReceived(
-                $run,
-                count($normalized),
-            );
+                $normalized = $batch->candles;
+                $receivedCount = $batch->receivedCount;
+                $rejectedCount = $batch->rejectedCount;
+            } else {
+                $normalized = $provider->getCandles(
+                    $instrument->provider_symbol,
+                    $timeframe,
+                    $from,
+                    $to
+                );
+
+                $receivedCount = count($normalized);
+                $rejectedCount = 0;
+            }
+
+            $this->ingestionRuns->recordReceived($run, $receivedCount);
+
+            if ($rejectedCount > 0) {
+                $this->ingestionRuns->recordRejected($run, $rejectedCount);
+            }
 
             $counts = [
                 'inserted' => 0,
@@ -126,17 +144,14 @@ class CandleIngestionService
             $this->ingestionRuns->complete($run);
 
             return [
-                'provider_code' => $providerCode,
-                'instrument_id' => $instrumentId,
-                'provider_symbol' => $instrument->provider_symbol,
-                'timeframe' => $timeframe,
-                'received_count' => count($normalized),
+                'received_count' => $receivedCount,
+                'rejected_count' => $rejectedCount,
                 'inserted_count' => $counts['inserted'],
                 'updated_count' => $counts['updated'],
                 'skipped_count' => $counts['skipped'],
                 'processed_count' => array_sum($counts),
                 'ingestion_run_id' => $run->getKey(),
-                'status' => 'succeeded',
+                'status' => $rejectedCount > 0 ? 'partial' : 'succeeded',
             ];
         } catch (Throwable $exception) {
             $errorCode = match (true) {

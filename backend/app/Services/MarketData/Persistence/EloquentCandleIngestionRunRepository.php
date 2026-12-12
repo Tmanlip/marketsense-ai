@@ -31,6 +31,20 @@ class EloquentCandleIngestionRunRepository implements CandleIngestionRunReposito
         $run->save();
     }
 
+    public function recordRejected(
+        CandleIngestionRun $run,
+        int $rejectedCount,
+    ): void {
+        if ($rejectedCount < 0) {
+            throw new \InvalidArgumentException(
+                'Rejected candle count must not be negative.'
+            );
+        }
+
+        $run->rejected_count += $rejectedCount;
+        $run->save();
+    }
+
     public function recordProcessed(
         CandleIngestionRun $run,
         string $result,
@@ -48,20 +62,26 @@ class EloquentCandleIngestionRunRepository implements CandleIngestionRunReposito
         $run->save();
     }
 
+
     public function complete(CandleIngestionRun $run): void
     {
-        $run->status = 'succeeded';
+        $run->status = $run->rejected_count > 0
+            ? 'partial'
+            : 'succeeded';
+
         $run->completed_at = now();
         $run->save();
     }
+
 
     public function fail(
         CandleIngestionRun $run,
         string $errorCode,
     ): void {
-        $run->status = $run->processed_count > 0
-            ? 'partial'
-            : 'failed';
+
+        $run->status = (
+            $run->processed_count > 0 || $run->rejected_count > 0
+        ) ? 'partial' : 'failed';
 
         $run->completed_at = now();
         $run->error_code = $errorCode;

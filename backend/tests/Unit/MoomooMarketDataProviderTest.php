@@ -7,6 +7,7 @@ use App\Services\MarketData\Exceptions\MoomooUnauthorizedException;
 use App\Services\MarketData\Providers\Moomoo\MoomooClient;
 use App\Services\MarketData\Providers\Moomoo\MoomooMarketDataProvider;
 use App\Services\MarketData\Providers\Moomoo\MoomooResponseMapper;
+use App\Services\MarketData\DTOs\CandleBatch;
 use App\Services\MarketData\Providers\Moomoo\MoomooAuthService;
 use App\Services\MarketData\Exceptions\InvalidProviderResponseException;
 use Mockery;
@@ -18,6 +19,16 @@ use DateTimeImmutable;
 
 class MoomooMarketDataProviderTest extends TestCase
 {
+
+    private function makeCandleBatch(array $candles, int $receivedCount): CandleBatch
+    {
+        return new CandleBatch(
+            candles: $candles,
+            receivedCount: $receivedCount,
+            rejectedCount: 0,
+        );
+    }
+    
     public function test_snapshot_is_not_part_of_the_initial_capability(): void
     {
         $provider = new MoomooMarketDataProvider(
@@ -173,6 +184,7 @@ class MoomooMarketDataProviderTest extends TestCase
             'num' => 370,
             'extended_time' => 0,
             'pred_side' => 0,
+            'end' => now()->format('Y-m-d'),
         ];
 
         $authService = Mockery::mock(MoomooAuthService::class);
@@ -206,10 +218,10 @@ class MoomooMarketDataProviderTest extends TestCase
             ->with('1D')
             ->andReturn(1);
 
-        $mapper->shouldReceive('mapCandles')
+        $mapper->shouldReceive('mapCandleBatch')
             ->once()
             ->with(['data' => ['candles' => []]], 'US.AAPL', '1D')
-            ->andReturn([]);
+            ->andReturn($this->makeCandleBatch([], 0));
 
         $mapper->shouldReceive('nextPage')
             ->once()
@@ -290,15 +302,21 @@ class MoomooMarketDataProviderTest extends TestCase
             ->with('1D')
             ->andReturn(1);
 
-        $mapper->shouldReceive('mapCandles')
+        $mapper->shouldReceive('mapCandleBatch')
             ->once()
             ->with($firstPayload, 'US.AAPL', '1D')
-            ->andReturn([$this->makeCandle(1735689600)]);
+            ->andReturn($this->makeCandleBatch(
+                [$this->makeCandle(1735689600)],
+                1
+            ));
 
-        $mapper->shouldReceive('mapCandles')
+        $mapper->shouldReceive('mapCandleBatch')
             ->once()
             ->with($secondPayload, 'US.AAPL', '1D')
-            ->andReturn([$this->makeCandle(1735776000)]);
+            ->andReturn($this->makeCandleBatch(
+                [$this->makeCandle(1735776000)],
+                1
+            ));
 
         $mapper->shouldReceive('nextPage')
             ->once()
@@ -346,9 +364,12 @@ class MoomooMarketDataProviderTest extends TestCase
             ->with('1D')
             ->andReturn(1);
 
-        $mapper->shouldReceive('mapCandles')
+        $mapper->shouldReceive('mapCandleBatch')
             ->times(100)
-            ->andReturnUsing(fn () => [$this->makeCandle(1735689600)]);
+            ->andReturnUsing(fn () => $this->makeCandleBatch(
+                [$this->makeCandle(1735689600)],
+                1
+            ));
 
         $mapper->shouldReceive('nextPage')
             ->times(100)
@@ -392,9 +413,12 @@ class MoomooMarketDataProviderTest extends TestCase
             ->with('1D')
             ->andReturn(1);
 
-        $mapper->shouldReceive('mapCandles')
+        $mapper->shouldReceive('mapCandleBatch')
             ->times(100)
-            ->andReturnUsing(fn () => [$this->makeCandle(1735689600)]);
+            ->andReturnUsing(fn () => $this->makeCandleBatch(
+                [$this->makeCandle(1735689600)],
+                1
+            ));
 
         $mapper->shouldReceive('nextPage')
             ->times(100)
@@ -439,9 +463,12 @@ class MoomooMarketDataProviderTest extends TestCase
             ->with('1D')
             ->andReturn(1);
 
-        $mapper->shouldReceive('mapCandles')
+        $mapper->shouldReceive('mapCandleBatch')
             ->twice()
-            ->andReturnUsing(fn () => [$this->makeCandle(1735689600)]);
+            ->andReturnUsing(fn () => $this->makeCandleBatch(
+                [$this->makeCandle(1735689600)],
+                1
+            ));
 
         $mapper->shouldReceive('nextPage')
             ->twice()
@@ -479,7 +506,6 @@ class MoomooMarketDataProviderTest extends TestCase
                     ['code' => 'HK.00700', 'name' => 'TENCENT'],
                 ],
             ],
-
             'pagination' => [
                 'has_more' => true,
                 'next_key' => '5',
@@ -623,8 +649,8 @@ class MoomooMarketDataProviderTest extends TestCase
                     ['code' => 'US.SPY', 'name' => 'SPDR S&P 500 ETF'],
                     ['code' => 'US.QQQ', 'name' => 'Invesco QQQ ETF'],
                 ],
-                'pagination' => ['completed' => false],
             ],
+            'pagination' => ['completed' => false],
         ];
 
         $secondPayload = [
@@ -633,8 +659,8 @@ class MoomooMarketDataProviderTest extends TestCase
                 'items' => [
                     ['code' => 'US.IWM', 'name' => 'iShares Russell 2000 ETF'],
                 ],
-                'pagination' => ['completed' => true],
             ],
+            'pagination' => ['completed' => true],
         ];
 
         $client->shouldReceive('etfScreen')
@@ -687,8 +713,8 @@ class MoomooMarketDataProviderTest extends TestCase
                 'items' => [
                     ['code' => 'US.SPY', 'name' => 'SPDR S&P 500 ETF'],
                 ],
-                'pagination' => ['completed' => false],
             ],
+            'pagination' => ['completed' => false],
         ];
 
         $client->shouldReceive('etfScreen')
@@ -722,7 +748,7 @@ class MoomooMarketDataProviderTest extends TestCase
             ->once()
             ->andReturn([
                 'data' => [
-                    'total' => 1,
+                    'total' => 2,
                     'items' => [
                         ['code' => 'US.SPY', 'name' => 'SPDR S&P 500 ETF'],
                     ],
@@ -736,9 +762,87 @@ class MoomooMarketDataProviderTest extends TestCase
         );
 
         $this->expectException(InvalidProviderResponseException::class);
-        $this->expectExceptionMessage('invalid pagination metadata');
+        $this->expectExceptionMessage(
+            'omitted pagination metadata before the final page'
+        );
 
         $provider->listEtfInstruments('US');
+    }
+
+    public function test_etf_discovery_accepts_final_page_without_completion_metadata(): void
+    {
+        $authService = Mockery::mock(MoomooAuthService::class);
+
+        $authService->shouldReceive('getValidAccessToken')
+            ->twice()
+            ->with('default')
+            ->andReturn('valid-token');
+
+        $client = Mockery::mock(MoomooClient::class);
+
+        $firstItems = array_map(
+            fn ($number) => [
+                'code' => 'US.ETF' . str_pad((string) $number, 4, '0', STR_PAD_LEFT),
+                'name' => 'ETF ' . $number,
+            ],
+            range(1, 500),
+        );
+
+        $secondItems = array_map(
+            fn ($number) => [
+                'code' => 'US.ETF' . str_pad((string) $number, 4, '0', STR_PAD_LEFT),
+                'name' => 'ETF ' . $number,
+            ],
+            range(501, 751),
+        );
+
+        $firstPayload = [
+            'data' => [
+                'total' => 751,
+                'items' => $firstItems,
+            ],
+            'pagination' => [
+                'completed' => false,
+            ],
+        ];
+
+        // Simulate Moomoo's final response omitting pagination metadata.
+        $secondPayload = [
+            'data' => [
+                'total' => 751,
+                'items' => $secondItems,
+            ],
+        ];
+
+        $client->shouldReceive('etfScreen')
+            ->once()
+            ->with([
+                'market' => 'US',
+                'offset' => 0,
+                'limit' => 500,
+            ], 'valid-token')
+            ->andReturn($firstPayload);
+
+        $client->shouldReceive('etfScreen')
+            ->once()
+            ->with([
+                'market' => 'US',
+                'offset' => 500,
+                'limit' => 500,
+            ], 'valid-token')
+            ->andReturn($secondPayload);
+
+        $provider = new MoomooMarketDataProvider(
+            $client,
+            new MoomooResponseMapper(),
+            $authService,
+        );
+
+        $instruments = $provider->listEtfInstruments('US', 500);
+
+        $this->assertCount(751, $instruments);
+        $this->assertSame('US.ETF0001', $instruments[0]->providerSymbol);
+        $this->assertSame('US.ETF0751', $instruments[750]->providerSymbol);
     }
 
 }

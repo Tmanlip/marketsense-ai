@@ -7,6 +7,8 @@ use App\Models\MarketInstrument;
 use App\Models\Provider;
 use App\Services\MarketData\CandleIngestionService;
 use App\Services\MarketData\Contracts\CandleIngestionRunRepository;
+use App\Services\MarketData\Contracts\CandleBatchProvider;
+use App\Services\MarketData\DTOs\CandleBatch;
 use App\Services\MarketData\Contracts\CandleRepository;
 use App\Services\MarketData\Contracts\MarketDataProvider;
 use App\Services\MarketData\Contracts\MarketInstrumentRepository;
@@ -519,6 +521,133 @@ class CandleIngestionServiceTest extends TestCase
         $this->assertSame(0, $result['inserted_count']);
         $this->assertSame(4, $result['ingestion_run_id']);
         $this->assertSame('succeeded', $result['status']);
+    }
+
+    public function test_it_records_rejected_candles_and_completes_as_partial(): void
+    {
+        $firstCandle = new NormalizedCandle(
+            providerCode: 'moomoo',
+            providerSymbol: 'US.AAPL',
+            timeframe: '1h',
+            timestamp: new DateTimeImmutable('2026-11-30T00:00:00Z'),
+            open: '250',
+            high: '255',
+            low: '248',
+            close: '253',
+            volume: '100',
+            isComplete: true,
+        );
+
+        $secondCandle = new NormalizedCandle(
+            providerCode: 'moomoo',
+            providerSymbol: 'US.AAPL',
+            timeframe: '1h',
+            timestamp: new DateTimeImmutable('2026-11-30T01:00:00Z'),
+            open: '253',
+            high: '258',
+            low: '251',
+            close: '256',
+            volume: '120',
+            isComplete: true,
+        );
+
+        $provider = Mockery::mock(
+            MarketDataProvider::class . ', ' . CandleBatchProvider::class
+        );
+
+        $provider->shouldReceive('getCandleBatch')
+            ->once()
+            ->with('US.AAPL', '1h', null, null)
+            ->andReturn(new CandleBatch(
+                candles: [$firstCandle, $secondCandle],
+                receivedCount: 3,
+                rejectedCount: 1,
+            ));
+
+        $provider->shouldNotReceive('getCandles');
+
+        $providerRegistry = Mockery::mock(ProviderRegistry::class);
+        $providerRegistry->shouldReceive('resolve')
+            ->once()
+            ->with('moomoo')
+            ->andReturn($provider);
+
+        $repository = Mockery::mock(CandleRepository::class);
+
+        $repository->shouldReceive('persist')
+            ->once()
+            ->with(101, $firstCandle)
+            ->andReturn('inserted');
+
+        $repository->shouldReceive('persist')
+            ->once()
+            ->with(101, $secondCandle)
+            ->andReturn('inserted');
+
+        $instrument = new MarketInstrument([
+            'provider_symbol' => 'US.AAPL',
+            'active' => true,
+        ]);
+
+        $instrument->setAttribute('id', 101);
+        $instrument->setRelation('provider', new Provider([
+            'code' => 'moomoo',
+        ]));
+
+        $instrumentRepository = Mockery::mock(
+            MarketInstrumentRepository::class
+        );
+
+        $instrumentRepository->shouldReceive('findWithProvider')
+            ->once()
+            ->with(101)
+            ->andReturn($instrument);
+
+        $run = new CandleIngestionRun();
+        $run->setAttribute('id', 5);
+
+        $ingestionRunRepository = Mockery::mock(
+            CandleIngestionRunRepository::class
+        );
+
+        $ingestionRunRepository->shouldReceive('start')
+            ->once()
+            ->with(101, '1h', null, null)
+            ->andReturn($run);
+
+        $ingestionRunRepository->shouldReceive('recordReceived')
+            ->once()
+            ->with($run, 3);
+
+        $ingestionRunRepository->shouldReceive('recordRejected')
+            ->once()
+            ->with($run, 1);
+
+        $ingestionRunRepository->shouldReceive('recordProcessed')
+            ->twice()
+            ->with($run, 'inserted');
+
+        $ingestionRunRepository->shouldReceive('complete')
+            ->once()
+            ->with($run);
+
+        $ingestionRunRepository->shouldNotReceive('fail');
+
+        $service = new CandleIngestionService(
+            $providerRegistry,
+            $repository,
+            $instrumentRepository,
+            $ingestionRunRepository,
+        );
+
+        $result = $service->sync(101, '1h');
+
+        $this->assertSame(3, $result['received_count']);
+        $this->assertSame(1, $result['rejected_count']);
+        $this->assertSame(2, $result['inserted_count']);
+        $this->assertSame(2, $result['processed_count']);
+        $this->assertSame(5, $result['ingestion_run_id']);
+        $this->assertSame('partial', $result['status']);
     }
 
 }

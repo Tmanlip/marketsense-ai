@@ -8,8 +8,11 @@ use App\Services\MarketData\Exceptions\ProviderUnavailableException;
 use App\Services\MarketData\Exceptions\MoomooUnauthorizedException;
 use DateTimeInterface;
 use App\Services\MarketData\Contracts\MarketCatalogueProvider;
+use App\Services\MarketData\Contracts\CandleBatchProvider;
+use App\Services\MarketData\DTOs\CandleBatch;
+use App\Services\MarketData\Contracts\EtfCatalogueProvider;
 
-class MoomooMarketDataProvider implements MarketDataProvider, MarketCatalogueProvider
+class MoomooMarketDataProvider implements MarketDataProvider, MarketCatalogueProvider, EtfCatalogueProvider, CandleBatchProvider
 {
     private const STOCK_SCREEN_MARKETS = [
         'HK' => 1,
@@ -253,6 +256,12 @@ class MoomooMarketDataProvider implements MarketDataProvider, MarketCataloguePro
 
             $data = $payload['data'] ?? null;
 
+            $topLevelPagination = $payload['pagination'] ?? null;
+            $dataPagination = is_array($data)
+                ? ($data['pagination'] ?? null)
+                : null;
+
+
             if (!is_array($data)
                 || !is_int($data['total'] ?? null)
                 || $data['total'] < 0
@@ -262,15 +271,14 @@ class MoomooMarketDataProvider implements MarketDataProvider, MarketCataloguePro
                 );
             }
 
-            $pagination = $data['pagination'] ?? null;
+            $pagination = $payload['pagination'] ?? null;
 
-            if (!is_array($pagination)
-                || !is_bool($pagination['completed'] ?? null)
-            ) {
-                throw new InvalidProviderResponseException(
-                    'Moomoo ETF Screen returned invalid pagination metadata.'
-                );
-            }
+            $pagination = $payload['pagination'] ?? null;
+
+            $completed = is_array($pagination)
+                && is_bool($pagination['completed'] ?? null)
+                    ? $pagination['completed']
+                    : null;
 
             if ($reportedTotal !== null && $reportedTotal !== $data['total']) {
                 throw new ProviderUnavailableException(
@@ -324,8 +332,20 @@ class MoomooMarketDataProvider implements MarketDataProvider, MarketCataloguePro
                 $allInstruments[] = $instrument;
             }
 
-            if ($pagination['completed']) {
+            $nextOffset = $parameters['offset'] + $pageRows;
+
+            if ($completed === null && $nextOffset < $reportedTotal) {
+                throw new InvalidProviderResponseException(
+                    'Moomoo ETF Screen omitted pagination metadata before the final page.'
+                );
+            }
+
+            if ($completed === true || $nextOffset >= $reportedTotal) {
                 return $allInstruments;
+            }
+
+            if ($completed === false && $nextOffset < $reportedTotal) {
+                // Continue fetching the next page.
             }
 
             if ($pageRows === 0) {
@@ -359,8 +379,22 @@ class MoomooMarketDataProvider implements MarketDataProvider, MarketCataloguePro
         string $providerSymbol,
         string $timeframe,
         ?DateTimeInterface $from = null,
-        ?DateTimeInterface $to = null,
+        ?DateTimeInterface $to = null
     ): array {
+        return $this->getCandleBatch(
+            $providerSymbol,
+            $timeframe,
+            $from,
+            $to
+        )->candles;
+    }
+
+    public function getCandleBatch(
+        string $providerSymbol,
+        string $timeframe,
+        ?DateTimeInterface $from = null,
+        ?DateTimeInterface $to = null
+    ): CandleBatch {
         if ($providerSymbol === '') {
             throw new InvalidProviderResponseException(
                 'Moomoo provider symbol cannot be empty.'
@@ -375,83 +409,102 @@ class MoomooMarketDataProvider implements MarketDataProvider, MarketCataloguePro
             'num' => 370,
             'extended_time' => 0,
             'pred_side' => 0,
+            'end' => ($to ?? now())->format('Y-m-d'),
         ];
 
         if ($from !== null) {
             $parameters['start'] = $from->format('Y-m-d');
         }
 
-        if ($to !== null) {
-            $parameters['end'] = $to->format('Y-m-d');
-        }
-
         $allCandles = [];
         $seenTimestamps = [];
+        $receivedCount = 0;
+        $rejectedCount = 0;
+
         $boundParameters = $parameters;
         $previousNextTime = null;
         $previousPageToken = null;
-
         $maxPages = 100;
 
-        for ($pageNumber = 0; $pageNumber < $maxPages; $pageNumber++) {
+        for ($page = 0; $page < $maxPages; $page++) {
             $payload = $this->requestWithTokenRefresh(
-                fn (string $accessToken): array => $this->client->historyKline(
+                fn (string $accessToken) => $this->client->historyKline(
                     $providerSymbol,
                     $parameters,
-                    $accessToken,
+                    $accessToken
                 )
             );
 
-            $candles = $this->mapper->mapCandles(
+            $batch = $this->mapper->mapCandleBatch(
                 $payload,
                 $providerSymbol,
-                $timeframe,
+                $timeframe
             );
 
-            foreach ($candles as $candle) {
-                $milliseconds = (int) $candle->timestamp->format('Uv');
+            $receivedCount += $batch->receivedCount;
+            $rejectedCount += $batch->rejectedCount;
 
-                if (!isset($seenTimestamps[$milliseconds])) {
-                    $seenTimestamps[$milliseconds] = true;
-                    $allCandles[] = $candle;
+            foreach ($batch->candles as $candle) {
+                $timestamp = $candle->timestamp->getTimestamp();
+
+                if (isset($seenTimestamps[$timestamp])) {
+                    continue;
                 }
+
+                $seenTimestamps[$timestamp] = true;
+                $allCandles[] = $candle;
             }
 
             $nextPage = $this->mapper->nextPage($payload);
 
-            if ($nextPage['page_token'] !== null) {
-                if ($candles === [] || $nextPage['page_token'] === $previousPageToken) {
+            if (isset($nextPage['page_token'])) {
+                $nextPageToken = $nextPage['page_token'];
+
+                if (
+                    $batch->receivedCount === 0 ||
+                    $nextPageToken === $previousPageToken
+                ) {
                     throw new ProviderUnavailableException(
                         'Moomoo history pagination made no progress.'
                     );
                 }
 
+                $previousPageToken = $nextPageToken;
                 $parameters = $boundParameters;
-                $parameters['page_token'] = $nextPage['page_token'];
-                $previousPageToken = $nextPage['page_token'];
-            } elseif ($nextPage['next_time'] !== null) {
-                if ($candles === [] || $nextPage['next_time'] === $previousNextTime) {
-                    throw new ProviderUnavailableException(
+                $parameters['page_token'] = $nextPageToken;
+
+                continue;
+            }
+
+            if (isset($nextPage['next_time'])) {
+                $nextTime = $nextPage['next_time'];
+
+                if (
+                    $batch->receivedCount === 0 ||
+                    $nextTime === $previousNextTime
+                ) {
+                    throw new InvalidProviderResponseException(
                         'Moomoo history pagination made no progress.'
                     );
                 }
 
+                $previousNextTime = $nextTime;
                 $parameters = $boundParameters;
-                $parameters['next_time'] = $nextPage['next_time'];
-                $previousNextTime = $nextPage['next_time'];
-            } else {
-                break;
+                $parameters['next_time'] = $nextTime;
+
+                continue;
             }
 
-            if ($pageNumber === $maxPages - 1) {
-                throw new ProviderUnavailableException(
-                    'Moomoo history pagination exceeded the maximum of 100 pages. '
-                    . 'The returned candle history would be incomplete.'
-                );
-            }
+            return new CandleBatch(
+                candles: $allCandles,
+                receivedCount: $receivedCount,
+                rejectedCount: $rejectedCount
+            );
         }
 
-        return $allCandles;
+        throw new ProviderUnavailableException(
+            'Moomoo history pagination exceeded the maximum of 100 pages.'
+        );
     }
 
     /**

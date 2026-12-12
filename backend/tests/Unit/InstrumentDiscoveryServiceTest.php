@@ -32,10 +32,10 @@ class InstrumentDiscoveryServiceTest extends TestCase
             ->andReturn([$instrument, $instrument]);
 
         $repository = Mockery::mock(InstrumentRepository::class);
-        $repository->shouldReceive('persist')
+        $repository->shouldReceive('persistMany')
             ->once()
-            ->with($instrument)
-            ->andReturn(101);
+            ->with([$instrument])
+            ->andReturn([101]);
 
         $service = new InstrumentDiscoveryService($repository);
         $result = $service->discover($provider);
@@ -58,7 +58,7 @@ class InstrumentDiscoveryServiceTest extends TestCase
             ->andReturn(['invalid']);
 
         $repository = Mockery::mock(InstrumentRepository::class);
-        $repository->shouldNotReceive('persist');
+        $repository->shouldNotReceive('persistMany');
 
         $service = new InstrumentDiscoveryService($repository);
 
@@ -90,10 +90,10 @@ class InstrumentDiscoveryServiceTest extends TestCase
             ->andReturn([$instrument, $instrument]);
 
         $repository = Mockery::mock(InstrumentRepository::class);
-        $repository->shouldReceive('persist')
+        $repository->shouldReceive('persistMany')
             ->once()
-            ->with($instrument)
-            ->andReturn(201);
+            ->with([$instrument])
+            ->andReturn([201]);
 
         $service = new InstrumentDiscoveryService($repository);
 
@@ -117,7 +117,10 @@ class InstrumentDiscoveryServiceTest extends TestCase
             ->andReturn([]);
 
         $repository = Mockery::mock(InstrumentRepository::class);
-        $repository->shouldNotReceive('persist');
+        $repository->shouldReceive('persistMany')
+            ->once()
+            ->with([])
+            ->andReturn([]);
 
         $service = new InstrumentDiscoveryService($repository);
 
@@ -141,7 +144,7 @@ class InstrumentDiscoveryServiceTest extends TestCase
             ->andReturn(['invalid']);
 
         $repository = Mockery::mock(InstrumentRepository::class);
-        $repository->shouldNotReceive('persist');
+        $repository->shouldNotReceive('persistMany');
 
         $service = new InstrumentDiscoveryService($repository);
 
