@@ -2,7 +2,6 @@
 
 namespace App\Services\MarketData\Providers\Moomoo;
 
-use App\Models\MarketInstrument;
 use App\Services\MarketData\Contracts\InstrumentRepository;
 use App\Services\MarketData\Contracts\MarketInstrumentRepository;
 use InvalidArgumentException;
