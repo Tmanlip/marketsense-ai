@@ -16,6 +16,7 @@ use App\Services\MarketData\Providers\Luno\LunoMarketDataProvider;
 use App\Services\MarketData\Providers\Moomoo\MoomooClient;
 use App\Services\MarketData\Providers\Moomoo\MoomooAuthService;
 use App\Services\MarketData\Providers\Moomoo\MoomooMarketDataProvider;
+use App\Services\MarketData\Providers\Moomoo\MoomooInstrumentEnrichmentService;
 use App\Services\MarketData\Providers\Moomoo\MoomooResponseMapper;
 use App\Services\MarketData\Providers\Moomoo\MoomooTokenStore;
 use App\Services\MarketData\Providers\Moomoo\MoomooRegistrationService;
@@ -38,6 +39,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(MoomooRegistrationService::class);
         $this->app->singleton(MoomooResponseMapper::class);
         $this->app->singleton(MoomooMarketDataProvider::class);
+        $this->app->singleton(MoomooInstrumentEnrichmentService::class);
         $this->app->singleton(
             InstrumentRepository::class,
             EloquentInstrumentRepository::class,
@@ -59,8 +61,6 @@ class AppServiceProvider extends ServiceProvider
 
         $this->app->singleton(ProviderRegistry::class);
         $this->app->singleton(CandleIngestionService::class);
-
-        
     }
 
     /**
