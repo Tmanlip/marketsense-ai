@@ -28,7 +28,10 @@ class MoomooInstrumentEnrichmentService
      * @param array<int> $instrumentIds
      * @return array{requested_count:int,results:array<int,array<string,mixed>>,summary:array<string,int>}
      */
-    public function enrich(array $instrumentIds): array
+    public function enrich(
+        array $instrumentIds,
+        bool $dryRun = false,
+    ): array
     {
         if ($instrumentIds === []) {
             throw new InvalidArgumentException(
@@ -53,12 +56,13 @@ class MoomooInstrumentEnrichmentService
         $results = [];
 
         foreach ($instrumentIds as $instrumentId) {
-            $results[] = $this->enrichOne($instrumentId);
+            $results[] = $this->enrichOne($instrumentId, $dryRun);
         }
 
         $summary = [
             'enriched' => 0,
             'unmatched' => 0,
+            'would_enrich' => 0,
             'ambiguous' => 0,
             'unsupported' => 0,
             'skipped' => 0,
@@ -77,7 +81,10 @@ class MoomooInstrumentEnrichmentService
         ];
     }
 
-    private function enrichOne(int $instrumentId): array
+    private function enrichOne(
+        int $instrumentId,
+        bool $dryRun,
+    ): array
     {
         $instrument = $this->marketInstrumentRepository
             ->findWithProvider($instrumentId);
@@ -136,6 +143,13 @@ class MoomooInstrumentEnrichmentService
             return $this->result($instrumentId, 'unsupported', [
                 'security_type' => $candidate->metadata['security_type']
                     ?? $candidate->instrumentType,
+            ]);
+        }
+
+        if ($dryRun) {
+            return $this->result($instrumentId, 'would_enrich', [
+                'instrument_type' => $instrumentType,
+                'provider_symbol' => $candidate->providerSymbol,
             ]);
         }
 

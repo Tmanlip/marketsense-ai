@@ -172,6 +172,38 @@ class MoomooInstrumentEnrichmentServiceTest extends TestCase
         $this->assertSame('already_classified', $result['results'][0]['reason']);
     }
 
+    public function test_dry_run_reports_exact_supported_match_without_persisting(): void
+    {
+        $marketRepository = Mockery::mock(MarketInstrumentRepository::class);
+        $marketRepository->shouldReceive('findWithProvider')
+            ->once()
+            ->with(4)
+            ->andReturn($this->makeInstrument());
+
+        $provider = Mockery::mock(MoomooMarketDataProvider::class);
+        $provider->shouldReceive('listInstruments')
+            ->once()
+            ->with(['keyword' => 'Apple Inc.', 'page_size' => 100])
+            ->andReturn([$this->makeCandidate()]);
+
+        $repository = Mockery::mock(InstrumentRepository::class);
+        $repository->shouldNotReceive('enrichMetadata');
+
+        $service = new MoomooInstrumentEnrichmentService(
+            $provider,
+            $repository,
+            $marketRepository,
+        );
+
+        $result = $service->enrich([4], true);
+
+        $this->assertSame('would_enrich', $result['results'][0]['status']);
+        $this->assertSame('stock', $result['results'][0]['instrument_type']);
+        $this->assertSame('US.AAPL', $result['results'][0]['provider_symbol']);
+        $this->assertSame(1, $result['summary']['would_enrich']);
+        $this->assertSame(0, $result['summary']['enriched']);
+    }
+
     public function test_it_reports_an_unmatched_provider_symbol(): void
     {
         $marketRepository = Mockery::mock(MarketInstrumentRepository::class);
