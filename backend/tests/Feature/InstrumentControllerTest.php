@@ -43,7 +43,7 @@ class InstrumentControllerTest extends TestCase
                 'asset_id' => $this->assetId,
                 'provider_id' => $this->providerId,
                 'provider_symbol' => 'AAPL.US',
-                'exchange' => 'NASDAQ',
+                'exchange' => 'US',
                 'instrument_type' => 'stock',
                 'quote_currency' => 'USD',
                 'active' => true,
@@ -75,9 +75,13 @@ class InstrumentControllerTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('data.0.id', $this->instrumentId)
             ->assertJsonPath('data.0.provider_symbol', 'AAPL.US')
+            ->assertJsonPath('data.0.market', 'US')
+            ->assertJsonPath('data.0.exchange', 'US')
+            ->assertJsonPath('data.0.active', true)
             ->assertJsonPath('data.0.asset.symbol', 'AAPL')
             ->assertJsonPath('data.0.asset.name', 'Apple Inc.')
             ->assertJsonPath('data.0.provider.code', 'moomoo')
+            ->assertJsonPath('data.0.provider.enabled', true)
             ->assertJsonPath('current_page', 1)
             ->assertJsonPath('per_page', 20);
     }
@@ -114,6 +118,16 @@ class InstrumentControllerTest extends TestCase
 
         $response->assertOk()
             ->assertJsonCount(1, 'data');
+    }
+
+    public function test_it_filters_by_market_using_the_existing_exchange_value(): void
+    {
+        $response = $this->actingAs($this->authenticatedUser(), 'sanctum')
+            ->getJson('/api/v1/market-instruments?market=US');
+
+        $response->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.market', 'US');
     }
 
     public function test_it_filters_by_instrument_type_and_quote_currency(): void

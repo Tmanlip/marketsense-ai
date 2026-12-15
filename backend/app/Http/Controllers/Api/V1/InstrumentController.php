@@ -19,6 +19,7 @@ class InstrumentController extends Controller
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:150'],
             'provider' => ['nullable', 'string', 'max:30'],
+            'market' => ['nullable', 'string', 'max:50'],
             'asset_type' => ['nullable', 'string', 'max:30'],
             'instrument_type' => ['nullable', 'string', 'max:30'],
             'quote_currency' => ['nullable', 'string', 'max:10'],
@@ -54,6 +55,10 @@ class InstrumentController extends Controller
             $query->whereHas('provider', function ($builder) use ($validated) {
                 $builder->where('code', $validated['provider']);
             });
+        }
+
+        if (!empty($validated['market'])) {
+            $query->where('exchange', $validated['market']);
         }
 
         // Filter by underlying asset type.
@@ -92,6 +97,7 @@ class InstrumentController extends Controller
             return [
                 'id' => $instrument->id,
                 'provider_symbol' => $instrument->provider_symbol,
+                'market' => $instrument->exchange,
                 'exchange' => $instrument->exchange,
                 'instrument_type' => $instrument->instrument_type,
                 'quote_currency' => $instrument->quote_currency,

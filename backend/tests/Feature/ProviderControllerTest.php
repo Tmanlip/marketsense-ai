@@ -60,7 +60,11 @@ class ProviderControllerTest extends TestCase
         $response->assertOk()
             ->assertJsonPath('providers.luno.enabled', true)
             ->assertJsonPath('providers.moomoo.enabled', true)
-            ->assertJsonMissing(['access_token']);
+            ->assertJsonMissing(['access_token'])
+            ->assertJsonMissingPath('providers.moomoo.access_token')
+            ->assertJsonMissingPath('providers.moomoo.refresh_token')
+            ->assertJsonMissingPath('providers.luno.api_key_id')
+            ->assertJsonMissingPath('providers.luno.api_key_secret');
     }
 
     public function test_discovery_rejects_moomoo_without_keyword(): void
@@ -279,6 +283,8 @@ class ProviderControllerTest extends TestCase
             ->assertJsonPath('providers.moomoo.access_token_valid', true)
             ->assertJsonPath('providers.moomoo.refresh_available', true)
             ->assertJsonPath('providers.moomoo.authorization_status', 'authorized')
+            ->assertJsonMissingPath('providers.moomoo.access_token')
+            ->assertJsonMissingPath('providers.moomoo.refresh_token')
             ->assertJsonMissing([
                 'test-access-token',
                 'test-refresh-token',
