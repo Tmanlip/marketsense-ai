@@ -11,6 +11,7 @@ use App\Services\MarketData\Exceptions\ProviderAuthenticationException;
 use App\Services\MarketData\Exceptions\ProviderRateLimitException;
 use App\Services\MarketData\Exceptions\ProviderUnavailableException;
 use App\Services\MarketData\ProviderRegistry;
+use App\Services\MarketData\Providers\Luno\LunoClient;
 use App\Services\MarketData\Providers\Moomoo\MoomooAuthService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +24,60 @@ use Throwable;
 
 class ProviderController extends Controller
 {
+    public function checkLunoDiagnostics(LunoClient $lunoClient): JsonResponse
+    {
+        $baseUrl = config('services.luno.base_url');
+        $baseUrlConfigured = is_string($baseUrl) && $baseUrl !== '';
+        $authEnabled = (bool) config('services.luno.auth_enabled', false);
+        $credentialsConfigured = is_string(config('services.luno.api_key_id'))
+            && config('services.luno.api_key_id') !== ''
+            && is_string(config('services.luno.api_key_secret'))
+            && config('services.luno.api_key_secret') !== '';
+        $configured = $baseUrlConfigured
+            && (!$authEnabled || $credentialsConfigured);
+
+        if (!$authEnabled || !$configured) {
+            return $this->lunoDiagnosticsResponse(
+                $configured,
+                'not_configured',
+                'not_checked',
+                $authEnabled ? 'configuration_incomplete' : null,
+            );
+        }
+
+        try {
+            $lunoClient->checkAuthentication();
+        } catch (ProviderAuthenticationException) {
+            return $this->lunoDiagnosticsResponse(
+                true,
+                'failed',
+                'reachable',
+                'authentication_failed',
+            );
+        } catch (ProviderRateLimitException) {
+            return $this->lunoDiagnosticsResponse(
+                true,
+                'not_checked',
+                'reachable',
+                'rate_limited',
+            );
+        } catch (ProviderUnavailableException) {
+            return $this->lunoDiagnosticsResponse(
+                true,
+                'not_checked',
+                'unavailable',
+                'provider_unavailable',
+            );
+        }
+
+        return $this->lunoDiagnosticsResponse(
+            true,
+            'connected',
+            'reachable',
+            null,
+        );
+    }
+
     public function status(
         ProviderRegistry $registry,
         MoomooAuthService $moomooAuth,
@@ -329,5 +384,25 @@ class ProviderController extends Controller
                 'message' => $message,
             ],
         ], $status);
+    }
+
+    private function lunoDiagnosticsResponse(
+        bool $configured,
+        string $authenticationStatus,
+        string $reachability,
+        ?string $errorCode,
+    ): JsonResponse {
+        $checked = $reachability !== 'not_checked';
+
+        return response()->json([
+            'provider' => 'luno',
+            'configured' => $configured,
+            'authentication_status' => $authenticationStatus,
+            'reachability' => $reachability,
+            'error_code' => $errorCode,
+            'checked_at' => $checked
+                ? Carbon::now('UTC')->toIso8601String()
+                : null,
+        ]);
     }
 }

@@ -51,6 +51,11 @@ Route::prefix('v1')->group(function () {
     )->middleware('auth:sanctum');
 
     Route::post(
+        '/providers/luno/diagnostics',
+        [ProviderController::class, 'checkLunoDiagnostics']
+    )->middleware('auth:sanctum');
+
+    Route::post(
         '/providers/discover',
         [ProviderController::class, 'discover']
     )->middleware('auth:sanctum');

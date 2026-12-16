@@ -39,6 +39,54 @@ class LunoClientTest extends TestCase
         });
     }
 
+    public function test_authentication_check_uses_read_only_balance_endpoint_and_discards_response(): void
+    {
+        config([
+            'services.luno.base_url' => 'https://api.luno.com',
+            'services.luno.auth_enabled' => true,
+            'services.luno.api_key_id' => 'test-key-id',
+            'services.luno.api_key_secret' => 'test-key-secret',
+        ]);
+
+        Http::fake([
+            'https://api.luno.com/api/1/balance' => Http::response([
+                'balance' => [
+                    ['asset' => 'BTC', 'balance' => '1.00000000'],
+                ],
+            ], 200),
+        ]);
+
+        $this->assertNull(app(LunoClient::class)->checkAuthentication());
+
+        Http::assertSent(function (Request $request) {
+            return $request->method() === 'GET'
+                && str_ends_with($request->url(), '/api/1/balance')
+                && $request->hasHeader(
+                    'Authorization',
+                    'Basic dGVzdC1rZXktaWQ6dGVzdC1rZXktc2VjcmV0',
+                );
+        });
+    }
+
+    public function test_authentication_check_does_not_make_an_unauthenticated_request(): void
+    {
+        config([
+            'services.luno.base_url' => 'https://api.luno.com',
+            'services.luno.auth_enabled' => false,
+        ]);
+
+        Http::fake();
+
+        $this->expectException(ProviderAuthenticationException::class);
+        $this->expectExceptionMessage('Luno authentication is not enabled.');
+
+        try {
+            app(LunoClient::class)->checkAuthentication();
+        } finally {
+            Http::assertNothingSent();
+        }
+    }
+
     public function test_auth_disabled_reports_a_401_clearly(): void
     {
         config([

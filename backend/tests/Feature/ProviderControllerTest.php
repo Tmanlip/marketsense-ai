@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use App\Services\MarketData\Contracts\EtfCatalogueProvider;
 use Mockery;
 use Tests\TestCase;
@@ -30,6 +31,8 @@ class ProviderControllerTest extends TestCase
         Authenticate::redirectUsing(fn () => '/login');
 
         $this->getJson('/api/v1/providers')->assertUnauthorized();
+        $this->postJson('/api/v1/providers/luno/diagnostics')
+            ->assertUnauthorized();
         $this->postJson('/api/v1/providers/discover', [])
             ->assertUnauthorized();
         $this->postJson('/api/v1/providers/candles/sync', [])
@@ -370,6 +373,127 @@ class ProviderControllerTest extends TestCase
             ->assertJsonPath('providers.luno.configured', false)
             ->assertJsonPath('providers.luno.authentication_mode', 'basic_auth')
             ->assertJsonPath('providers.luno.authorization_status', 'credentials_missing');
+    }
+
+    public function test_luno_diagnostics_do_not_probe_when_credentials_are_missing(): void
+    {
+        Http::fake();
+        config([
+            'services.luno.base_url' => 'https://api.luno.com',
+            'services.luno.auth_enabled' => true,
+            'services.luno.api_key_id' => null,
+            'services.luno.api_key_secret' => null,
+        ]);
+
+        $user = User::factory()->create();
+
+        $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/luno/diagnostics')
+            ->assertOk()
+            ->assertJsonPath('provider', 'luno')
+            ->assertJsonPath('configured', false)
+            ->assertJsonPath('authentication_status', 'not_configured')
+            ->assertJsonPath('reachability', 'not_checked')
+            ->assertJsonPath('error_code', 'configuration_incomplete')
+            ->assertJsonPath('checked_at', null);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_luno_diagnostics_reports_connected_without_exposing_balance_or_credentials(): void
+    {
+        config([
+            'services.luno.base_url' => 'https://api.luno.com',
+            'services.luno.auth_enabled' => true,
+            'services.luno.api_key_id' => 'diagnostic-key-id',
+            'services.luno.api_key_secret' => 'diagnostic-key-secret',
+        ]);
+        Http::fake([
+            'https://api.luno.com/api/1/balance' => Http::response([
+                'balance' => [
+                    ['asset' => 'BTC', 'balance' => '1.00000000'],
+                ],
+            ], 200),
+        ]);
+
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/luno/diagnostics');
+
+        $response->assertOk()
+            ->assertJsonPath('provider', 'luno')
+            ->assertJsonPath('configured', true)
+            ->assertJsonPath('authentication_status', 'connected')
+            ->assertJsonPath('reachability', 'reachable')
+            ->assertJsonPath('error_code', null)
+            ->assertJsonPath('checked_at', fn ($value) => is_string($value))
+            ->assertJsonMissingPath('balance')
+            ->assertJsonMissing([
+                'diagnostic-key-id',
+                'diagnostic-key-secret',
+                '1.00000000',
+            ]);
+    }
+
+    public function test_luno_diagnostics_sanitizes_authentication_failures(): void
+    {
+        config([
+            'services.luno.base_url' => 'https://api.luno.com',
+            'services.luno.auth_enabled' => true,
+            'services.luno.api_key_id' => 'diagnostic-key-id',
+            'services.luno.api_key_secret' => 'diagnostic-key-secret',
+        ]);
+        Http::fake([
+            'https://api.luno.com/api/1/balance' => Http::response([
+                'error' => 'invalid key diagnostic-key-secret',
+            ], 401),
+        ]);
+
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/luno/diagnostics');
+
+        $response->assertOk()
+            ->assertJsonPath('authentication_status', 'failed')
+            ->assertJsonPath('reachability', 'reachable')
+            ->assertJsonPath('error_code', 'authentication_failed')
+            ->assertJsonMissing([
+                'diagnostic-key-id',
+                'diagnostic-key-secret',
+                'invalid key diagnostic-key-secret',
+            ]);
+    }
+
+    public function test_luno_diagnostics_sanitizes_provider_failures(): void
+    {
+        config([
+            'services.luno.base_url' => 'https://api.luno.com',
+            'services.luno.auth_enabled' => true,
+            'services.luno.api_key_id' => 'diagnostic-key-id',
+            'services.luno.api_key_secret' => 'diagnostic-key-secret',
+        ]);
+        Http::fake([
+            'https://api.luno.com/api/1/balance' => Http::response([
+                'error' => 'internal error diagnostic-key-secret',
+            ], 503),
+        ]);
+
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user, 'sanctum')
+            ->postJson('/api/v1/providers/luno/diagnostics');
+
+        $response->assertOk()
+            ->assertJsonPath('authentication_status', 'not_checked')
+            ->assertJsonPath('reachability', 'unavailable')
+            ->assertJsonPath('error_code', 'provider_unavailable')
+            ->assertJsonMissing([
+                'diagnostic-key-id',
+                'diagnostic-key-secret',
+                'internal error diagnostic-key-secret',
+            ]);
     }
 
     public function test_moomoo_market_discovery_returns_persisted_catalogue_result(): void

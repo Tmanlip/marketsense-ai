@@ -84,11 +84,13 @@ No database writes were made during this audit.
   includes instrument ID, timeframe, quote currency, and an `available` or
   `empty` history status. Provider reachability remains separate and is not
   checked by this persisted-history endpoint.
-- **Task 4:** Moomoo status reports sanitized local OAuth state without a
-  provider probe. Luno status reports configuration, not successful
-  authentication (`configured_unverified` / `reachability: not_checked`).
-  A current Luno authentication check requires a separately approved,
-  bounded read-only provider request.
+- **Task 4:** `POST /api/v1/providers/luno/diagnostics` explicitly checks
+  configured Luno authentication with a read-only balance request, discards
+  the returned account data, and reports only sanitized status categories.
+  The ordinary provider-status request and Moomoo status remain local-only
+  and do not probe provider reachability. No live Luno diagnostics request
+  has been run; explicitly invoking the endpoint makes a bounded
+  authenticated provider request.
 - **Snapshot quotes:** No Moomoo snapshot operation exists in this
   application. Provider contract/entitlement verification is blocked until
   a documented endpoint and a separately approved implementation/test

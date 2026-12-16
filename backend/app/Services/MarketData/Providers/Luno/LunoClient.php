@@ -13,6 +13,19 @@ class LunoClient
 {
     private const RETRY_LIMIT = 2;
 
+    public function checkAuthentication(): void
+    {
+        if (!config('services.luno.auth_enabled', false)) {
+            throw new ProviderAuthenticationException(
+                'Luno authentication is not enabled.'
+            );
+        }
+
+        $response = $this->getWithBackoff('/api/1/balance', []);
+
+        $this->assertSuccessfulResponse($response);
+    }
+
     public function getMarkets(?array $pairs = null): array
     {
         $parameters = [];
