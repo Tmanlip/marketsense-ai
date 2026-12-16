@@ -259,6 +259,14 @@ class MarketDataOperationsController extends Controller
             ];
         });
 
-        return response()->json($candles);
+        return response()->json([
+            'instrument_id' => $marketInstrument->id,
+            'timeframe' => $timeframe,
+            'quote_currency' => $marketInstrument->quote_currency,
+            'history_status' => $candles->total() > 0
+                ? 'available'
+                : 'empty',
+            ...$candles->toArray(),
+        ]);
     }
 }

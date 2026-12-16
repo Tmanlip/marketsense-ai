@@ -80,9 +80,10 @@ No database writes were made during this audit.
 - **Task 3:** Authenticated
   `GET /api/v1/market-instruments/{instrument}/candles` reads persisted
   candles, validates provider intervals and date ranges, sorts
-  chronologically, and caps `per_page` at 500. Refine its response contract
-  as needed; it currently does not include quote currency in each candle
-  response.
+  chronologically, and caps `per_page` at 500. Its paginated response now
+  includes instrument ID, timeframe, quote currency, and an `available` or
+  `empty` history status. Provider reachability remains separate and is not
+  checked by this persisted-history endpoint.
 - **Task 4:** Moomoo status reports sanitized local OAuth state without a
   provider probe. Luno status reports configuration, not successful
   authentication (`configured_unverified` / `reachability: not_checked`).

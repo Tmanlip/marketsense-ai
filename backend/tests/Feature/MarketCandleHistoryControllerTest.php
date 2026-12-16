@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class MarketCandleHistoryControllerTest extends TestCase
@@ -110,6 +111,10 @@ class MarketCandleHistoryControllerTest extends TestCase
         $this->actingAs($this->authenticatedUser(), 'sanctum')
             ->getJson($this->endpoint('?timeframe=1h'))
             ->assertOk()
+            ->assertJsonPath('instrument_id', $this->instrumentId)
+            ->assertJsonPath('timeframe', '1h')
+            ->assertJsonPath('quote_currency', 'USD')
+            ->assertJsonPath('history_status', 'available')
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.open', '100.0000000000')
             ->assertJsonPath('data.0.high', '105.0000000000')
@@ -117,6 +122,25 @@ class MarketCandleHistoryControllerTest extends TestCase
             ->assertJsonPath('data.0.close', '103.0000000000')
             ->assertJsonPath('data.0.volume', '1000.0000000000')
             ->assertJsonPath('data.0.is_complete', true);
+    }
+
+    public function test_empty_history_is_explicit_and_does_not_call_providers_or_write_data(): void
+    {
+        Http::fake();
+
+        $this->actingAs($this->authenticatedUser(), 'sanctum')
+            ->getJson($this->endpoint('?timeframe=1h'))
+            ->assertOk()
+            ->assertJsonPath('instrument_id', $this->instrumentId)
+            ->assertJsonPath('timeframe', '1h')
+            ->assertJsonPath('quote_currency', 'USD')
+            ->assertJsonPath('history_status', 'empty')
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('total', 0);
+
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('market_candles', 0);
+        $this->assertDatabaseCount('candle_ingestion_runs', 0);
     }
 
     public function test_candles_are_returned_in_chronological_order(): void
