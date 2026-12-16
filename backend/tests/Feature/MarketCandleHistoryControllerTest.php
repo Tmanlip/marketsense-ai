@@ -64,12 +64,13 @@ class MarketCandleHistoryControllerTest extends TestCase
         string $timestamp,
         bool $complete = true,
         ?string $volume = '1000',
+        string $timeframe = '1h',
     ): void {
         $now = now();
 
         DB::table('market_candles')->insert([
             'instrument_id' => $this->instrumentId,
-            'timeframe' => '1h',
+            'timeframe' => $timeframe,
             'timestamp' => $timestamp,
             'open' => '100.0000000000',
             'high' => '105.0000000000',
@@ -94,6 +95,56 @@ class MarketCandleHistoryControllerTest extends TestCase
     {
         $this->getJson($this->endpoint('?timeframe=1h'))
             ->assertUnauthorized();
+    }
+
+    public function test_candle_timeframes_requires_authentication(): void
+    {
+        $this->getJson(
+            "/api/v1/market-instruments/{$this->instrumentId}/candle-timeframes"
+        )->assertUnauthorized();
+    }
+
+    public function test_candle_timeframes_lists_only_supported_intervals_with_persisted_history(): void
+    {
+        Http::fake();
+        $this->insertCandle('2026-12-01 08:00:00+00', timeframe: '1h');
+        $this->insertCandle('2026-12-01 09:00:00+00', timeframe: '1d');
+        $this->insertCandle('2026-12-01 10:00:00+00', timeframe: 'invalid');
+
+        $this->actingAs($this->authenticatedUser(), 'sanctum')
+            ->getJson(
+                "/api/v1/market-instruments/{$this->instrumentId}/candle-timeframes"
+            )
+            ->assertOk()
+            ->assertJsonPath('instrument_id', $this->instrumentId)
+            ->assertExactJson([
+                'instrument_id' => $this->instrumentId,
+                'timeframes' => ['1h', '1d'],
+            ]);
+
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('market_candles', 3);
+        $this->assertDatabaseCount('candle_ingestion_runs', 0);
+    }
+
+    public function test_candle_timeframes_returns_empty_list_when_no_history_exists(): void
+    {
+        $this->actingAs($this->authenticatedUser(), 'sanctum')
+            ->getJson(
+                "/api/v1/market-instruments/{$this->instrumentId}/candle-timeframes"
+            )
+            ->assertOk()
+            ->assertExactJson([
+                'instrument_id' => $this->instrumentId,
+                'timeframes' => [],
+            ]);
+    }
+
+    public function test_candle_timeframes_returns_not_found_for_unknown_instrument(): void
+    {
+        $this->actingAs($this->authenticatedUser(), 'sanctum')
+            ->getJson('/api/v1/market-instruments/999999/candle-timeframes')
+            ->assertNotFound();
     }
 
     public function test_candle_history_requires_a_valid_timeframe(): void

@@ -15,6 +15,34 @@ use Illuminate\Validation\ValidationException;
 class MarketDataOperationsController extends Controller
 {
     /**
+     * List supported candle intervals that have persisted history.
+     */
+    public function candleTimeframes(
+        ProviderTimeframeCapabilities $capabilities,
+        int $instrument,
+    ): JsonResponse {
+        $marketInstrument = MarketInstrument::query()
+            ->with('provider')
+            ->findOrFail($instrument);
+        $supportedTimeframes = $capabilities->forInstrument($marketInstrument);
+
+        $persistedTimeframes = MarketCandle::query()
+            ->where('instrument_id', $marketInstrument->id)
+            ->whereIn('timeframe', $supportedTimeframes)
+            ->distinct()
+            ->pluck('timeframe')
+            ->all();
+
+        return response()->json([
+            'instrument_id' => $marketInstrument->id,
+            'timeframes' => array_values(array_intersect(
+                $supportedTimeframes,
+                $persistedTimeframes,
+            )),
+        ]);
+    }
+
+    /**
      * Validate whether a timeframe is supported by the instrument's provider.
      */
     private function validateInstrumentTimeframe(

@@ -7,6 +7,7 @@ export function useCandles(
   instrumentId: number | null,
   params: CandleSearchParams,
   maxCandles: number | null = 2000,
+  enabled = true,
 ) {
   return useQuery({
     queryKey: ['market-candles', instrumentId, params, maxCandles],
@@ -19,7 +20,7 @@ export function useCandles(
       return getLatestCandles(instrumentId, params, maxCandles)
     },
 
-    enabled: instrumentId !== null && instrumentId > 0,
+    enabled: enabled && instrumentId !== null && instrumentId > 0,
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,
   })

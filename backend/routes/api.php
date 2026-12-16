@@ -79,6 +79,11 @@ Route::prefix('v1')->group(function () {
     )->middleware('auth:sanctum');
 
     Route::get(
+        '/market-instruments/{instrument}/candle-timeframes',
+        [MarketDataOperationsController::class, 'candleTimeframes']
+    )->middleware('auth:sanctum');
+
+    Route::get(
         '/market-instruments/{instrument}/ingestion-runs',
         [MarketDataOperationsController::class, 'ingestionRuns']
     )->middleware('auth:sanctum');

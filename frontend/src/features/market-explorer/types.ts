@@ -89,6 +89,11 @@ export interface MarketFreshness {
   latest_ingestion_attempt: IngestionAttempt | null
 }
 
+export interface CandleTimeframesResponse {
+  instrument_id: number
+  timeframes: string[]
+}
+
 export interface IngestionRun {
   id: number
   timeframe: string

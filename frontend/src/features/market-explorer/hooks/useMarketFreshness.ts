@@ -18,7 +18,7 @@ export function useMarketFreshness(
       return getMarketFreshness(instrumentId, timeframe)
     },
 
-    enabled: instrumentId !== null && instrumentId > 0,
+    enabled: instrumentId !== null && instrumentId > 0 && timeframe !== '',
 
     staleTime: 30 * 1000,
 

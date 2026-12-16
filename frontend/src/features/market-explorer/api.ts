@@ -14,7 +14,18 @@ import type {
   DiscoveryRun,
   ProviderStatusResponse,
   LunoDiagnosticsResponse,
+  CandleTimeframesResponse,
 } from './types'
+
+export async function getCandleTimeframes(
+  instrumentId: number,
+): Promise<CandleTimeframesResponse> {
+  const response = await api.get<CandleTimeframesResponse>(
+    `/market-instruments/${instrumentId}/candle-timeframes`,
+  )
+
+  return response.data
+}
 
 export async function getProviderStatus(): Promise<ProviderStatusResponse> {
   const response = await api.get<ProviderStatusResponse>('/providers')

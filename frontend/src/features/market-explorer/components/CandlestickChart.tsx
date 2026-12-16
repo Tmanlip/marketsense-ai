@@ -13,6 +13,7 @@ import type { MarketCandle } from '../types'
 interface CandlestickChartProps {
   candles: MarketCandle[]
   timeframe: string
+  quoteCurrency?: string
 }
 
 function formatMalaysiaTime(time: Time): string {
@@ -30,6 +31,7 @@ function formatMalaysiaTime(time: Time): string {
 export default function CandlestickChart({
   candles,
   timeframe,
+  quoteCurrency,
 }: CandlestickChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
 
@@ -139,8 +141,10 @@ export default function CandlestickChart({
           fontSize: '14px',
         }}
       >
-        <strong>Price Chart</strong>
-        <span>{timeframe.toUpperCase()}</span>
+        <strong>
+          Historical candles{quoteCurrency ? ` · ${quoteCurrency}` : ''}
+        </strong>
+        <span>{timeframe.toUpperCase()} · Historical</span>
       </div>
 
       {candles.length === 0 ? (

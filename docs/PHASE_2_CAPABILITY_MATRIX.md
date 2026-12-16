@@ -91,6 +91,12 @@ No database writes were made during this audit.
   and do not probe provider reachability. No live Luno diagnostics request
   has been run; explicitly invoking the endpoint makes a bounded
   authenticated provider request.
+- **Task 6:** The existing Lightweight Charts dependency renders persisted
+  candles only. Authenticated
+  `GET /api/v1/market-instruments/{instrument}/candle-timeframes` lists only
+  adapter-supported intervals that have persisted rows. Candle timestamps
+  are displayed in `Asia/Kuala_Lumpur`; no live quote or ingestion is
+  triggered by chart navigation.
 - **Snapshot quotes:** No Moomoo snapshot operation exists in this
   application. Provider contract/entitlement verification is blocked until
   a documented endpoint and a separately approved implementation/test
