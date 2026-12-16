@@ -91,12 +91,20 @@ No database writes were made during this audit.
   and do not probe provider reachability. No live Luno diagnostics request
   has been run; explicitly invoking the endpoint makes a bounded
   authenticated provider request.
+- **Task 5:** The Market Explorer uses persisted instrument search, provider
+  status, and explicit Luno diagnostics. Provider status is not treated as
+  instrument availability, and no quote is fabricated.
 - **Task 6:** The existing Lightweight Charts dependency renders persisted
   candles only. Authenticated
   `GET /api/v1/market-instruments/{instrument}/candle-timeframes` lists only
   adapter-supported intervals that have persisted rows. Candle timestamps
   are displayed in `Asia/Kuala_Lumpur`; no live quote or ingestion is
   triggered by chart navigation.
+- **Task 7:** On 2026-12-16, the full Laravel suite passed (212 tests, 862
+  assertions), and the frontend suite passed (16 tests) with a successful
+  TypeScript/production build. No browser-based end-to-end flow was run;
+  local Laravel/Vite servers were not running. No FastAPI tests were needed
+  because that service was unchanged.
 - **Snapshot quotes:** No Moomoo snapshot operation exists in this
   application. Provider contract/entitlement verification is blocked until
   a documented endpoint and a separately approved implementation/test
