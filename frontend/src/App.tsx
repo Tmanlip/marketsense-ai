@@ -4,6 +4,8 @@ import InstrumentSearch from './features/market-explorer/components/InstrumentSe
 import type { MarketInstrument } from './features/market-explorer/types'
 import CandlestickChart from './features/market-explorer/components/CandlestickChart'
 import { useCandles } from './features/market-explorer/hooks/useCandles'
+import { useMarketFreshness } from './features/market-explorer/hooks/useMarketFreshness'
+import ProviderHealthPanel from './features/market-explorer/components/ProviderHealthPanel'
 
 import {
   AppBar,
@@ -86,6 +88,14 @@ function getStatusColor(
   }
 }
 
+function formatMarketTimestamp(value: string): string {
+  return new Intl.DateTimeFormat('en-MY', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Kuala_Lumpur',
+  }).format(new Date(value))
+}
+
 function Dashboard({
   userName,
   onLogout,
@@ -155,6 +165,10 @@ function Dashboard({
     selectedInstrument?.id ?? null,
     candleParams,
     maxCandles,
+  )
+  const freshness = useMarketFreshness(
+    selectedInstrument?.id ?? null,
+    selectedTimeframe,
   )
 
 
@@ -285,6 +299,10 @@ function Dashboard({
           ))}
         </Grid>
 
+        <Box sx={{ mt: 4 }}>
+          <ProviderHealthPanel />
+        </Box>
+
         {/* Market Explorer */}
         <Stack spacing={2} sx={{ mt: 4 }}>
           <Typography variant="h5" fontWeight={800}>
@@ -309,7 +327,7 @@ function Dashboard({
               </Typography>
 
               <Typography variant="body2" sx={{ mt: 2 }}>
-                Exchange: {selectedInstrument.exchange ?? 'Not specified'}
+                Market: {selectedInstrument.market ?? selectedInstrument.exchange ?? 'Not specified'}
               </Typography>
 
               <Typography variant="body2">
@@ -319,6 +337,48 @@ function Dashboard({
               <Typography variant="body2">
                 Asset type: {selectedInstrument.asset.asset_type}
               </Typography>
+
+              <Stack spacing={1} sx={{ mt: 2 }}>
+                <Typography variant="subtitle2">
+                  Persisted data freshness · {selectedTimeframe.toUpperCase()}
+                </Typography>
+
+                {freshness.isLoading && (
+                  <Typography variant="body2" color="text.secondary">
+                    Checking the latest stored candle...
+                  </Typography>
+                )}
+
+                {freshness.isError && (
+                  <Alert severity="warning">
+                    Unable to retrieve persisted candle freshness.
+                  </Alert>
+                )}
+
+                {freshness.data && (
+                  <>
+                    <Typography variant="body2" color="text.secondary">
+                      Latest stored candle:{' '}
+                      {freshness.data.latest_candle_at
+                        ? formatMarketTimestamp(freshness.data.latest_candle_at)
+                        : 'No candle history recorded'}
+                    </Typography>
+
+                    {freshness.data.latest_ingestion_attempt
+                      && ['failed', 'partial'].includes(
+                        freshness.data.latest_ingestion_attempt.status,
+                      ) && (
+                        <Alert severity="warning">
+                          The latest ingestion did not complete successfully;
+                          stored history may be stale.
+                          {freshness.data.latest_ingestion_attempt.error_code
+                            ? ` (${freshness.data.latest_ingestion_attempt.error_code})`
+                            : ''}
+                        </Alert>
+                      )}
+                  </>
+                )}
+              </Stack>
             </Paper>
           )}
 

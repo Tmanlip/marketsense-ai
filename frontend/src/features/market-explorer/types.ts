@@ -2,6 +2,7 @@
 export interface MarketInstrument {
   id: number
   provider_symbol: string
+  market: string | null
   exchange: string | null
   instrument_type: string
   quote_currency: string
@@ -38,6 +39,7 @@ export interface PaginatedResponse<T> {
 export interface InstrumentSearchParams {
   q?: string
   provider?: string
+  market?: string
   asset_type?: string
   instrument_type?: string
   quote_currency?: string
@@ -140,4 +142,42 @@ export interface DiscoveryRun {
   started_at: string | null
   completed_at: string | null
   created_at: string
+}
+
+export interface ProviderStatus {
+  enabled: boolean
+  configured: boolean
+  capabilities: Record<string, string>
+  reachability: 'not_checked' | 'reachable' | 'unavailable'
+  authentication_mode?: string
+  authorization_status?: string
+  authorized?: boolean
+  access_token_valid?: boolean
+  refresh_available?: boolean
+  scope?: string
+}
+
+export interface ProviderStatusResponse {
+  providers: {
+    luno: ProviderStatus
+    moomoo: ProviderStatus
+  }
+}
+
+export interface LunoDiagnosticsResponse {
+  provider: 'luno'
+  configured: boolean
+  authentication_status:
+    | 'not_configured'
+    | 'not_checked'
+    | 'connected'
+    | 'failed'
+  reachability: 'not_checked' | 'reachable' | 'unavailable'
+  error_code:
+    | 'configuration_incomplete'
+    | 'authentication_failed'
+    | 'rate_limited'
+    | 'provider_unavailable'
+    | null
+  checked_at: string | null
 }

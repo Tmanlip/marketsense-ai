@@ -51,6 +51,8 @@ export default function InstrumentSearch({
 
   const [providerFilter, setProviderFilter] =
     useState<'all' | 'moomoo' | 'luno'>('all')
+  const [marketFilter, setMarketFilter] = useState('all')
+  const [assetTypeFilter, setAssetTypeFilter] = useState('all')
 
   const [page, setPage] = useState(1)
 
@@ -73,9 +75,12 @@ export default function InstrumentSearch({
     provider: providerFilter === 'all'
       ? undefined
       : providerFilter,
+    market: marketFilter === 'all' ? undefined : marketFilter,
+    asset_type: assetTypeFilter === 'all'
+      ? undefined
+      : assetTypeFilter,
     per_page: 20,
     page,
-    active: true,
   })
 
   const startDiscovery = useStartDiscovery()
@@ -195,27 +200,73 @@ export default function InstrumentSearch({
           </Stack>
         </Box>
 
-                <FormControl fullWidth size="small">
-          <InputLabel id="instrument-provider-filter-label">
-            Filter provider
-          </InputLabel>
+        <Stack
+          direction={{ xs: 'column', sm: 'row' }}
+          spacing={1.5}
+        >
+          <FormControl fullWidth size="small">
+            <InputLabel id="instrument-provider-filter-label">
+              Provider
+            </InputLabel>
+            <Select
+              labelId="instrument-provider-filter-label"
+              value={providerFilter}
+              label="Provider"
+              onChange={(event) => {
+                setProviderFilter(
+                  event.target.value as 'all' | 'moomoo' | 'luno',
+                )
+                setPage(1)
+              }}
+            >
+              <MenuItem value="all">All providers</MenuItem>
+              <MenuItem value="moomoo">Moomoo</MenuItem>
+              <MenuItem value="luno">Luno</MenuItem>
+            </Select>
+          </FormControl>
 
-          <Select
-            labelId="instrument-provider-filter-label"
-            value={providerFilter}
-            label="Filter provider"
-            onChange={(event) => {
-              setProviderFilter(
-                event.target.value as 'all' | 'moomoo' | 'luno',
-              )
-              setPage(1)
-            }}
-          >
-            <MenuItem value="all">All providers</MenuItem>
-            <MenuItem value="moomoo">Moomoo</MenuItem>
-            <MenuItem value="luno">Luno</MenuItem>
-          </Select>
-        </FormControl>
+          <FormControl fullWidth size="small">
+            <InputLabel id="instrument-market-filter-label">
+              Market
+            </InputLabel>
+            <Select
+              labelId="instrument-market-filter-label"
+              value={marketFilter}
+              label="Market"
+              onChange={(event) => {
+                setMarketFilter(event.target.value)
+                setPage(1)
+              }}
+            >
+              <MenuItem value="all">All markets</MenuItem>
+              {['Luno', 'MY', 'US', 'HK', 'JP', 'AU', 'SG', 'CA', 'CN']
+                .map((marketCode) => (
+                  <MenuItem key={marketCode} value={marketCode}>
+                    {marketCode}
+                  </MenuItem>
+                ))}
+            </Select>
+          </FormControl>
+
+          <FormControl fullWidth size="small">
+            <InputLabel id="instrument-asset-type-filter-label">
+              Asset type
+            </InputLabel>
+            <Select
+              labelId="instrument-asset-type-filter-label"
+              value={assetTypeFilter}
+              label="Asset type"
+              onChange={(event) => {
+                setAssetTypeFilter(event.target.value)
+                setPage(1)
+              }}
+            >
+              <MenuItem value="all">All asset types</MenuItem>
+              <MenuItem value="stock">Stocks</MenuItem>
+              <MenuItem value="crypto">Crypto</MenuItem>
+            </Select>
+          </FormControl>
+        </Stack>
 
         {/* Catalogue discovery */}
         <Box>
@@ -442,46 +493,58 @@ export default function InstrumentSearch({
               </Alert>
             ) : (
               <List disablePadding>
-                {data?.data.map((instrument) => (
-                  <ListItemButton
-                    key={instrument.id}
-                    selected={
-                      selectedInstrumentId === instrument.id
-                    }
-                    onClick={() => onSelect(instrument)}
-                    sx={{
-                      borderRadius: 2,
-                      mb: 0.5,
-                    }}
-                  >
-                    <ListItemText
-                      primary={
-                        <Stack
-                          direction="row"
-                          spacing={1}
-                          alignItems="center"
-                          flexWrap="wrap"
-                        >
-                          <Typography fontWeight={700}>
-                            {instrument.provider_symbol}
-                          </Typography>
+                {data?.data.map((instrument) => {
+                  const availability = !instrument.active
+                    ? 'Inactive'
+                    : instrument.provider.enabled
+                      ? 'Available'
+                      : 'Provider disabled'
 
-                          <Chip
-                            size="small"
-                            label={instrument.provider.code.toUpperCase()}
-                          />
+                  return (
+                    <ListItemButton
+                      key={instrument.id}
+                      selected={selectedInstrumentId === instrument.id}
+                      onClick={() => onSelect(instrument)}
+                      sx={{
+                        borderRadius: 2,
+                        mb: 0.5,
+                      }}
+                    >
+                      <ListItemText
+                        primary={
+                          <Stack
+                            direction="row"
+                            spacing={1}
+                            alignItems="center"
+                            flexWrap="wrap"
+                          >
+                            <Typography fontWeight={700}>
+                              {instrument.provider_symbol}
+                            </Typography>
 
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            label={instrument.quote_currency}
-                          />
-                        </Stack>
-                      }
-                      secondary={`${instrument.asset.name} · ${instrument.asset.asset_type} · ${instrument.exchange ?? 'No exchange specified'}`}
-                    />
-                  </ListItemButton>
-                ))}
+                            <Chip
+                              size="small"
+                              label={instrument.provider.code.toUpperCase()}
+                            />
+
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              label={instrument.quote_currency}
+                            />
+
+                            <Chip
+                              size="small"
+                              color={availability === 'Available' ? 'success' : 'default'}
+                              label={availability}
+                            />
+                          </Stack>
+                        }
+                        secondary={`${instrument.asset.name} · ${instrument.asset.asset_type} · ${instrument.market ?? instrument.exchange ?? 'Market not specified'}`}
+                      />
+                    </ListItemButton>
+                  )
+                })}
               </List>
             )}
 

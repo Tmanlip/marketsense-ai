@@ -12,7 +12,23 @@ import type {
   DiscoveryRequest,
   DiscoveryQueuedResponse,
   DiscoveryRun,
+  ProviderStatusResponse,
+  LunoDiagnosticsResponse,
 } from './types'
+
+export async function getProviderStatus(): Promise<ProviderStatusResponse> {
+  const response = await api.get<ProviderStatusResponse>('/providers')
+
+  return response.data
+}
+
+export async function checkLunoDiagnostics(): Promise<LunoDiagnosticsResponse> {
+  const response = await api.post<LunoDiagnosticsResponse>(
+    '/providers/luno/diagnostics',
+  )
+
+  return response.data
+}
 
 // Search persisted market instruments.
 export async function getInstruments(
