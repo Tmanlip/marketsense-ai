@@ -5,7 +5,7 @@ export interface MarketInstrument {
   market: string | null
   exchange: string | null
   instrument_type: string
-  quote_currency: string
+  quote_currency: string | null
   active: boolean
 
   asset: {

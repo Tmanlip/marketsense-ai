@@ -10,6 +10,7 @@ import {
   FormControl,
   InputLabel,
   List,
+  ListItem,
   ListItemButton,
   ListItemText,
   MenuItem,
@@ -31,8 +32,10 @@ import type {
   DiscoveryRequest,
   MarketInstrument,
 } from '../types'
+import { useWatchlist } from '../../watchlist/hooks/useWatchlist'
 
 interface InstrumentSearchProps {
+  userId: number
   onSelect: (instrument: MarketInstrument) => void
   selectedInstrumentId: number | null
 }
@@ -43,6 +46,7 @@ const stockMarkets = ['HK', 'US', 'MY']
 const etfMarkets = ['HK', 'US', 'JP', 'AU', 'SG', 'CA', 'MY', 'CN']
 
 export default function InstrumentSearch({
+  userId,
   onSelect,
   selectedInstrumentId,
 }: InstrumentSearchProps) {
@@ -64,6 +68,10 @@ export default function InstrumentSearch({
   const [pairInput, setPairInput] = useState('')
   const [discoveryRunId, setDiscoveryRunId] =
     useState<number | null>(null)
+  const [watchlistFeedback, setWatchlistFeedback] =
+    useState<{ message: string; severity: 'success' | 'error' } | null>(
+      null,
+    )
 
   const {
     data,
@@ -85,6 +93,7 @@ export default function InstrumentSearch({
 
   const startDiscovery = useStartDiscovery()
   const discoveryRun = useDiscoveryRun(discoveryRunId)
+  const watchlist = useWatchlist(userId)
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -143,6 +152,42 @@ export default function InstrumentSearch({
       setDiscoveryRunId(result.run_id)
     } catch {
       // The mutation error is displayed below.
+    }
+  }
+
+  async function handleWatchlistToggle(instrument: MarketInstrument) {
+    setWatchlistFeedback(null)
+    const isSaved = watchlist.items.some(
+      (item) => item.market_instrument_id === instrument.id,
+    )
+
+    try {
+      if (isSaved) {
+        await watchlist.removeItem(instrument.id)
+        setWatchlistFeedback(
+          {
+            message: `${instrument.provider_symbol} removed from your watchlist.`,
+            severity: 'success',
+          },
+        )
+      } else {
+        await watchlist.addItem(instrument.id)
+        setWatchlistFeedback(
+          {
+            message: `${instrument.provider_symbol} added to your watchlist.`,
+            severity: 'success',
+          },
+        )
+      }
+    } catch (mutationError) {
+      setWatchlistFeedback(
+        {
+          message: mutationError instanceof Error
+            ? mutationError.message
+            : 'Unable to update your watchlist.',
+          severity: 'error',
+        },
+      )
     }
   }
 
@@ -480,6 +525,33 @@ export default function InstrumentSearch({
           </Alert>
         )}
 
+        {watchlist.isError && (
+          <Alert
+            severity="error"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() => void watchlist.refetch()}
+              >
+                Retry watchlist
+              </Button>
+            }
+          >
+            Unable to check saved instruments. Watchlist actions are
+            unavailable until it can be loaded.
+          </Alert>
+        )}
+
+        {watchlistFeedback && (
+          <Alert
+            severity={watchlistFeedback.severity}
+            onClose={() => setWatchlistFeedback(null)}
+          >
+            {watchlistFeedback.message}
+          </Alert>
+        )}
+
         {!isLoading && !isError && (
           <>
             <Typography variant="caption" color="text.secondary">
@@ -499,50 +571,99 @@ export default function InstrumentSearch({
                     : instrument.provider.enabled
                       ? 'Available'
                       : 'Provider disabled'
+                  const isSaved = watchlist.items.some(
+                    (item) =>
+                      item.market_instrument_id === instrument.id,
+                  )
+                  const isWatchlistMutationPending =
+                    watchlist.isAdding || watchlist.isRemoving
+                  const isUpdatingThisInstrument =
+                    (watchlist.isAdding &&
+                      watchlist.addingInstrumentId === instrument.id) ||
+                    (watchlist.isRemoving &&
+                      watchlist.removingInstrumentId === instrument.id)
 
                   return (
-                    <ListItemButton
+                    <ListItem
                       key={instrument.id}
-                      selected={selectedInstrumentId === instrument.id}
-                      onClick={() => onSelect(instrument)}
+                      disablePadding
+                      secondaryAction={
+                        <Button
+                          size="small"
+                          variant={isSaved ? 'outlined' : 'text'}
+                          aria-label={
+                            isSaved
+                              ? `Remove ${instrument.provider_symbol} from watchlist`
+                              : `Add ${instrument.provider_symbol} to watchlist`
+                          }
+                          disabled={
+                            watchlist.isLoading ||
+                            watchlist.isError ||
+                            isWatchlistMutationPending
+                          }
+                          onClick={() =>
+                            void handleWatchlistToggle(instrument)
+                          }
+                        >
+                          {isUpdatingThisInstrument
+                            ? 'Saving...'
+                            : isSaved
+                              ? 'Remove'
+                              : 'Add to watchlist'}
+                        </Button>
+                      }
                       sx={{
-                        borderRadius: 2,
+                        pr: 19,
                         mb: 0.5,
                       }}
                     >
-                      <ListItemText
-                        primary={
-                          <Stack
-                            direction="row"
-                            spacing={1}
-                            alignItems="center"
-                            flexWrap="wrap"
-                          >
-                            <Typography fontWeight={700}>
-                              {instrument.provider_symbol}
-                            </Typography>
+                      <ListItemButton
+                        selected={selectedInstrumentId === instrument.id}
+                        onClick={() => onSelect(instrument)}
+                        sx={{ borderRadius: 2 }}
+                      >
+                        <ListItemText
+                          primary={
+                            <Stack
+                              direction="row"
+                              spacing={1}
+                              alignItems="center"
+                              flexWrap="wrap"
+                            >
+                              <Typography fontWeight={700}>
+                                {instrument.provider_symbol}
+                              </Typography>
 
-                            <Chip
-                              size="small"
-                              label={instrument.provider.code.toUpperCase()}
-                            />
+                              <Chip
+                                size="small"
+                                label={instrument.provider.code.toUpperCase()}
+                              />
 
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={instrument.quote_currency}
-                            />
+                              <Chip
+                                size="small"
+                                variant="outlined"
+                                label={instrument.quote_currency ?? '—'}
+                              />
 
-                            <Chip
-                              size="small"
-                              color={availability === 'Available' ? 'success' : 'default'}
-                              label={availability}
-                            />
-                          </Stack>
-                        }
-                        secondary={`${instrument.asset.name} · ${instrument.asset.asset_type} · ${instrument.market ?? instrument.exchange ?? 'Market not specified'}`}
-                      />
-                    </ListItemButton>
+                              {isSaved && (
+                                <Chip
+                                  size="small"
+                                  color="primary"
+                                  label="Watchlist"
+                                />
+                              )}
+
+                              <Chip
+                                size="small"
+                                color={availability === 'Available' ? 'success' : 'default'}
+                                label={availability}
+                              />
+                            </Stack>
+                          }
+                          secondary={`${instrument.asset.name} · ${instrument.asset.asset_type} · ${instrument.market ?? instrument.exchange ?? 'Market not specified'}`}
+                        />
+                      </ListItemButton>
+                    </ListItem>
                   )
                 })}
               </List>

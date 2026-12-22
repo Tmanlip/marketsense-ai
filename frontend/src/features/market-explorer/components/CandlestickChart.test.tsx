@@ -82,6 +82,18 @@ describe('CandlestickChart', () => {
     expect(chartMocks.createChart).not.toHaveBeenCalled()
   })
 
+  it('shows a currency fallback when quote currency is null', () => {
+    render(
+      <CandlestickChart
+        candles={[]}
+        timeframe="1d"
+        quoteCurrency={null}
+      />,
+    )
+
+    expect(screen.getByText('Historical candles · —')).toBeTruthy()
+  })
+
   it('sorts candles chronologically and preserves decimal OHLC values', () => {
     render(
       <CandlestickChart

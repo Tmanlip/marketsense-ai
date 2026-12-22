@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -37,5 +38,10 @@ class User extends Authenticatable
     public function userPreferences(): HasOne
     {
         return $this->hasOne(UserPreference::class);
+    }
+
+    public function watchlistItems(): HasMany
+    {
+        return $this->hasMany(WatchlistItem::class);
     }
 }

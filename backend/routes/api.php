@@ -1,14 +1,15 @@
 
 <?php
 
-use App\Http\Controllers\Api\V1\SystemHealthController;
+use App\Http\Controllers\Api\V1\AuthenticationController;
+use App\Http\Controllers\Api\V1\InstrumentController;
+use App\Http\Controllers\Api\V1\MarketDataOperationsController;
 use App\Http\Controllers\Api\V1\MoomooOAuthController;
 use App\Http\Controllers\Api\V1\ProviderController;
+use App\Http\Controllers\Api\V1\SystemHealthController;
+use App\Http\Controllers\Api\V1\WatchlistController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use App\Http\Controllers\Api\V1\MarketDataOperationsController;
-use App\Http\Controllers\Api\V1\InstrumentController;
-use App\Http\Controllers\Api\V1\AuthenticationController;
 
 Route::prefix('v1')->group(function () {
 
@@ -61,8 +62,8 @@ Route::prefix('v1')->group(function () {
     )->middleware('auth:sanctum');
 
     Route::get('/providers/discover/{run}', [ProviderController::class, 'showDiscoveryRun'])
-    ->middleware('auth:sanctum');
-    
+        ->middleware('auth:sanctum');
+
     Route::post(
         '/providers/candles/sync',
         [ProviderController::class, 'sync']
@@ -71,6 +72,21 @@ Route::prefix('v1')->group(function () {
     Route::get(
         '/market-instruments',
         [InstrumentController::class, 'index']
+    )->middleware('auth:sanctum');
+
+    Route::get(
+        '/watchlist',
+        [WatchlistController::class, 'index']
+    )->middleware('auth:sanctum');
+
+    Route::post(
+        '/watchlist/items',
+        [WatchlistController::class, 'store']
+    )->middleware('auth:sanctum');
+
+    Route::delete(
+        '/watchlist/items/{marketInstrument}',
+        [WatchlistController::class, 'destroy']
     )->middleware('auth:sanctum');
 
     Route::get(

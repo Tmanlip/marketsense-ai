@@ -4,6 +4,7 @@ import InstrumentSearch from './features/market-explorer/components/InstrumentSe
 import type { MarketInstrument } from './features/market-explorer/types'
 import InstrumentCandleView from './features/market-explorer/components/InstrumentCandleView'
 import ProviderHealthPanel from './features/market-explorer/components/ProviderHealthPanel'
+import WatchlistPanel from './features/watchlist/components/WatchlistPanel'
 
 import {
   AppBar,
@@ -83,10 +84,12 @@ function getStatusColor(
 }
 
 function Dashboard({
+  userId,
   userName,
   onLogout,
   isLoggingOut,
 }: {
+  userId: number
   userName: string
   onLogout: () => void
   isLoggingOut: boolean
@@ -232,6 +235,13 @@ function Dashboard({
           </Typography>
 
           <InstrumentSearch
+            userId={userId}
+            selectedInstrumentId={selectedInstrument?.id ?? null}
+            onSelect={setSelectedInstrument}
+          />
+
+          <WatchlistPanel
+            userId={userId}
             selectedInstrumentId={selectedInstrument?.id ?? null}
             onSelect={setSelectedInstrument}
           />
@@ -245,7 +255,7 @@ function Dashboard({
               <Typography color="text.secondary">
                 {selectedInstrument.provider_symbol} ·{' '}
                 {selectedInstrument.provider.name} ·{' '}
-                {selectedInstrument.quote_currency}
+                {selectedInstrument.quote_currency ?? '—'}
               </Typography>
 
               <Typography variant="body2" sx={{ mt: 2 }}>
@@ -434,6 +444,7 @@ export default function App() {
 
   return (
     <Dashboard
+      userId={user.id}
       userName={user.name}
       onLogout={() => void handleLogout()}
       isLoggingOut={isLoggingOut}

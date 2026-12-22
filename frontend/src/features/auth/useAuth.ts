@@ -42,6 +42,7 @@ export function useAuth() {
       login(credentials),
 
     onSuccess: (response) => {
+      queryClient.removeQueries({ queryKey: ['watchlist'] })
       queryClient.setQueryData(
         AUTH_QUERY_KEY,
         response.user,
@@ -54,6 +55,7 @@ export function useAuth() {
     mutationFn: logout,
 
     onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ['watchlist'] })
       queryClient.setQueryData(AUTH_QUERY_KEY, null)
     },
   })

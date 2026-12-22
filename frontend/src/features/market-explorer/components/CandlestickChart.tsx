@@ -13,7 +13,7 @@ import type { MarketCandle } from '../types'
 interface CandlestickChartProps {
   candles: MarketCandle[]
   timeframe: string
-  quoteCurrency?: string
+  quoteCurrency?: string | null
 }
 
 function formatMalaysiaTime(time: Time): string {
@@ -142,7 +142,7 @@ export default function CandlestickChart({
         }}
       >
         <strong>
-          Historical candles{quoteCurrency ? ` · ${quoteCurrency}` : ''}
+          Historical candles · {quoteCurrency ?? '—'}
         </strong>
         <span>{timeframe.toUpperCase()} · Historical</span>
       </div>

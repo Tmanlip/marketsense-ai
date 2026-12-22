@@ -126,7 +126,7 @@ export default function InstrumentCandleView({
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {instrument.asset.name} · {instrument.provider_symbol} ·{' '}
-              {instrument.provider.name} · {instrument.quote_currency}
+              {instrument.provider.name} · {instrument.quote_currency ?? '—'}
             </Typography>
             <Typography variant="caption" color="text.secondary">
               Persisted history only; this chart does not show live quotes.

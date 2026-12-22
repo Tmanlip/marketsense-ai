@@ -29,8 +29,8 @@ vi.mock('../hooks/useCandleTimeframes', () => ({
 vi.mock('./CandlestickChart', () => ({
   default: ({ timeframe, quoteCurrency }: {
     timeframe: string
-    quoteCurrency?: string
-  }) => <div data-testid="candlestick-chart">{`${timeframe}:${quoteCurrency}`}</div>,
+    quoteCurrency?: string | null
+  }) => <div data-testid="candlestick-chart">{`${timeframe}:${quoteCurrency ?? '—'}`}</div>,
 }))
 
 const instrument: MarketInstrument = {
@@ -238,6 +238,18 @@ describe('InstrumentCandleView', () => {
     expect(
       screen.getByText(/Persisted history only; this chart does not show live quotes/),
     ).toBeTruthy()
+  })
+
+  it('uses a fallback when quote currency is missing', async () => {
+    renderCandleView({
+      ...instrument,
+      quote_currency: null,
+    })
+
+    expect(await screen.findByText('BTC/MYR · XBTMYR · Luno · —')).toBeTruthy()
+    expect(
+      (await screen.findByTestId('candlestick-chart')).textContent,
+    ).toBe('1d:—')
   })
 
   it('shows loading and errors while retrieving available intervals', () => {
